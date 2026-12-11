@@ -9,6 +9,7 @@ Alapértelmezés: KI VAN KAPCSOLVA – a számítás determinisztikus, a modell 
 from __future__ import annotations
 
 import json
+import re
 import os
 import urllib.request
 from urllib.parse import urlparse
@@ -61,6 +62,21 @@ def kinyer_ertek(dokumentum_szoveg: str, mit: str) -> dict | None:
     except Exception:
         return None
     # Hallucináció-szűrő: az idézetnek tényleg szerepelnie kell a dokumentumban.
-    if not adat.get("idezet") or adat["idezet"].strip() not in dokumentum_szoveg:
+    if not isinstance(adat, dict) or not isinstance(adat.get("idezet"), str) or adat["idezet"].strip() not in dokumentum_szoveg:
         return None
+    # …és a visszaadott számnak szerepelnie kell az idézett sorban (prompt injection / tévesztés ellen).
+    from .olvaso import _SZAM, hu_szam
+    try:
+        ertek = float(adat.get("ertek"))
+    except (TypeError, ValueError):
+        return None
+    szamok = []
+    for m in re.finditer(_SZAM, adat["idezet"]):
+        try:
+            szamok.append(hu_szam(m.group(0)))
+        except ValueError:
+            pass
+    if not any(abs(sz - ertek) < 1e-9 for sz in szamok):
+        return None
+    adat["ertek"] = ertek
     return adat

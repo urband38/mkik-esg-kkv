@@ -1,6 +1,8 @@
 """PDF-jelentés (VSME alapmodul) és kitöltött beszállítói kérdőív (XLSX + PDF)."""
 from __future__ import annotations
 
+import html
+
 from datetime import date
 from pathlib import Path
 
@@ -15,6 +17,12 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from .anomaliak import LEIRASOK
 from .mezok import MEZOK, kerdoiv_kod
 from .modell import Eredmeny
+
+
+def _x(szoveg) -> str:
+    """Dokumentumból jövő szöveg ReportLab-markup nélkül (egy '<' a fájlnévben vagy számlasorban ne törje el a PDF-et)."""
+    return html.escape(str(szoveg), quote=False)
+
 
 FIGYELMEZTETES = ("Ezt a dokumentumot mesterséges intelligenciát is használó eszköz készítette "
                   "a feltöltött dokumentumokból. Nem minősül szakértői tanácsadásnak; "
@@ -107,7 +115,7 @@ def pdf_jelentes(e: Eredmeny, cegnev: str, cel: Path) -> None:
     doc = SimpleDocTemplate(str(cel), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
                             topMargin=15 * mm, bottomMargin=15 * mm, title=f"VSME jelentés – {cegnev}")
     elemek = [Paragraph(f"Fenntarthatósági jelentés – VSME alapmodul", st["cim"]),
-              Paragraph(f"{cegnev} · tárgyév: 2025 · készült: {date.today():%Y.%m.%d.}", st["alap"]),
+              Paragraph(f"{_x(cegnev)} · tárgyév: 2025 · készült: {date.today():%Y.%m.%d.}", st["alap"]),
               Spacer(1, 4 * mm), Paragraph(FIGYELMEZTETES, st["figy"]), Spacer(1, 3 * mm)]
 
     for cim, prefixek in FEJEZETEK:
@@ -121,21 +129,21 @@ def pdf_jelentes(e: Eredmeny, cegnev: str, cel: Path) -> None:
             egys = "" if m.egyseg == "–" else f" {m.egyseg}"
             sorok.append([Paragraph(k, st["alap"]), Paragraph(m.nev, st["alap"]),
                           Paragraph(formaz(k, ert.ertek if ert else None) + egys, st["alap"]),
-                          Paragraph(ert.forras_szoveg() if ert else "Hiányzó adat", st["kicsi"])])
+                          Paragraph(_x(ert.forras_szoveg()) if ert else "Hiányzó adat", st["kicsi"])])
         elemek.append(_tabla(sorok, [12 * mm, 60 * mm, 32 * mm, 76 * mm]))
 
     javaslatok = fejlesztesi_javaslatok(e)
     if javaslatok:
         elemek.append(Paragraph("Fejlesztési javaslatok (tájékoztató jellegű)", st["fej"]))
         for j in javaslatok:
-            elemek.append(Paragraph("• " + j, st["alap"]))
+            elemek.append(Paragraph("• " + _x(j), st["alap"]))
 
     elemek.append(Paragraph("Felismert eltérések és buktatók", st["fej"]))
     if e.anomaliak:
         sorok = [[Paragraph("<b>Kód</b>", st["alap"]), Paragraph("<b>Leírás</b>", st["alap"]), Paragraph("<b>Dokumentum</b>", st["alap"])]]
         for a in e.anomaliak:
-            sorok.append([Paragraph(a.kod, st["kicsi"]), Paragraph(a.leiras or LEIRASOK.get(a.kod, ""), st["alap"]),
-                          Paragraph(a.fajl, st["kicsi"])])
+            sorok.append([Paragraph(a.kod, st["kicsi"]), Paragraph(_x(a.leiras or LEIRASOK.get(a.kod, "")), st["alap"]),
+                          Paragraph(_x(a.fajl), st["kicsi"])])
         elemek.append(_tabla(sorok, [42 * mm, 80 * mm, 58 * mm]))
     else:
         elemek.append(Paragraph("Nem találtunk eltérést.", st["alap"]))
@@ -194,7 +202,7 @@ def kerdoiv_pdf(e: Eredmeny, cegnev: str, cel: Path) -> None:
     st = _stilusok()
     doc = SimpleDocTemplate(str(cel), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm)
     sorok = [[Paragraph(f"<b>{h}</b>", st["alap"]) for h in ("Kérdés", "Megnevezés", "Válasz", "Egység")]]
-    sorok += [[Paragraph(x, st["alap"]) for x in s] for s in kerdoiv_sorok(e)]
-    doc.build([Paragraph(f"Beszállítói ESG-kérdőív – {cegnev}", st["cim"]), Spacer(1, 3 * mm),
+    sorok += [[Paragraph(_x(x), st["alap"]) for x in s] for s in kerdoiv_sorok(e)]
+    doc.build([Paragraph(f"Beszállítói ESG-kérdőív – {_x(cegnev)}", st["cim"]), Spacer(1, 3 * mm),
                Paragraph(FIGYELMEZTETES, st["figy"]), Spacer(1, 4 * mm),
                _tabla(sorok, [18 * mm, 100 * mm, 35 * mm, 27 * mm])])

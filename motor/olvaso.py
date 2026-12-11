@@ -30,6 +30,16 @@ def _ocr(kep) -> str:
         return pytesseract.image_to_string(kep, lang="eng")
 
 
+OCR_MAX_OLDAL = 40
+OCR_MAX_PIXEL = 40_000_000  # ~A4 300 dpi-n 8,7 M pixel; ennél sokkal nagyobb oldal csak kisebb felbontással
+
+
+def _ocr_felbontas(oldal) -> int:
+    """300 dpi, de egy óriási (pl. 200×200 cm-es) oldal ne fogyassza el a memóriát renderelés közben."""
+    terulet = float(oldal.width) * float(oldal.height) / 72 ** 2  # négyzethüvelyk
+    return max(10, min(300, int((OCR_MAX_PIXEL / terulet) ** 0.5))) if terulet > 0 else 300
+
+
 def olvas_pdf(dok: Dokumentum) -> None:
     with pdfplumber.open(dok.ut) as pdf:
         for oldal in pdf.pages:
@@ -37,7 +47,7 @@ def olvas_pdf(dok: Dokumentum) -> None:
         if sum(len(o.strip()) for o in dok.oldalak) < 40:
             # Nincs szövegréteg → szkennelt dokumentum, OCR kell.
             dok.szkennelt = True
-            dok.oldalak = [_ocr(o.to_image(resolution=300).original) for o in pdf.pages]
+            dok.oldalak = [_ocr(o.to_image(resolution=_ocr_felbontas(o)).original) for o in pdf.pages[:OCR_MAX_OLDAL]]
     dok.szoveg = "\n".join(dok.oldalak)
 
 
