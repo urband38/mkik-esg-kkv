@@ -1,83 +1,367 @@
-"""Dokumentumtípus-felismerés és szabályalapú kinyerés.
+"""Szabályalapú kinyerés a dokumentumokból, a modszertan.md konvenciói szerint.
 
-A típust elsősorban a mappanévből (szamlak/villamos_energia/...) és a fájlnévből
-ismerjük fel, másodsorban a szöveg kulcsszavaiból. Ami szabállyal nem olvasható ki,
-azt (bekapcsolt nyelvi modell esetén) az llm.py próbálja, egyébként hiánypótló kérdés lesz belőle.
+A dokumentum típusát a mappanévből/fájlnévből, másodsorban a szövegből ismerjük fel.
+Minden kiolvasott mennyiség Tetel-ként, forrással együtt kerül az eredménybe.
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from datetime import date
 
 from .modell import Eredmeny, Forras, Tetel
-from .olvaso import Dokumentum, hu_szam, keres_szam
+from .olvaso import Dokumentum, hu_szam
 
-TIPUS_KULCSSZAVAK = {
-    "villamos": ["villamos", "aram", "electric"],
-    "napelem": ["napelem", "inverter", "pv", "naperomu"],
-    "foldgaz": ["foldgaz", "gazszamla", "/gaz/", "_gaz"],
-    "tavho": ["tavho", "tavfutes"],
-    "viz": ["viz", "csatorna"],
-    "uzemanyag": ["uzemanyag", "tankol", "flotta", "kartya", "shell", "mol_"],
-    "lpg": ["lpg", "pb-gaz", "pb_gaz", "propan", "palack"],
-    "hulladek": ["hulladek", "ekr", "szallitolevel"],
-    "hr": ["berlista", "letszam", "munkavallalo", "hr_", "/hr/", "ber_", "kepzes", "jelenleti"],
-    "penzugy": ["beszamolo", "merleg", "eredmenykimutatas", "fokonyv", "arbevetel"],
-    "szabalyzat": ["szabalyzat", "kodex", "iso", "tanusitvany", "policy"],
-    "jarmu": ["jarmu", "gepjarmu", "forgalmi", "adasvetel"],
-}
+EV = 2025
+EV_ELEJE, EV_VEGE = date(EV, 1, 1), date(EV, 12, 31)
+
+SZAM = r"-?−?\d{1,3}(?:[  ]\d{3})*(?:,\d+)?|-?−?\d+(?:,\d+)?"
 
 
 def ekezet_nelkul(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
 
 
+def szam(s: str) -> float:
+    return hu_szam(s.replace("−", "-"))
+
+
 def felismer_tipus(dok: Dokumentum) -> str:
     ut = ekezet_nelkul(dok.rel)
-    for tipus, szavak in TIPUS_KULCSSZAVAK.items():
+    nev = ut.rsplit("/", 1)[-1]
+    if nev.startswith("00_cegadatok") or nev.endswith("cegadatok.json"):
+        return "cegadatok"
+    szabalyok = [
+        ("napelem", ["napelem", "naperomu", "inverter"]),
+        ("tavho", ["tavho", "tavfutes"]),
+        ("lpg", ["pb_gaz", "pb-gaz", "lpg", "propan", "palack"]),
+        ("foldgaz", ["foldgaz"]),
+        ("villamos", ["villamos", "aram"]),
+        ("viz", ["viz", "csatorna"]),
+        ("uzemanyag", ["uzemanyag", "tankol", "kartya"]),
+        ("hulladek", ["hulladek"]),
+        ("baleset", ["baleset"]),
+        ("hr", ["berszamfejt", "letszam", "/hr/"]),
+        ("flotta", ["flotta", "jarmu"]),
+    ]
+    for tipus, szavak in szabalyok:
         if any(sz in ut for sz in szavak):
             return tipus
-    szoveg = ekezet_nelkul(dok.szoveg[:3000])
-    for tipus, szavak in TIPUS_KULCSSZAVAK.items():
-        if any(sz.strip("/_") in szoveg for sz in szavak):
+    sz = ekezet_nelkul(dok.szoveg[:2500])
+    for tipus, kulcs in [("villamos", "villamosenergia"), ("foldgaz", "foldgaz"), ("tavho", "tavho"),
+                         ("viz", "vizfogyasztas"), ("uzemanyag", "uzemanyagkartya"), ("lpg", "pb-gaz")]:
+        if kulcs in sz:
             return tipus
     return "egyeb"
 
 
-IDOSZAK = re.compile(r"(20\d\d)[.\-/ ]\s?(\d\d)[.\-/ ]\s?(\d\d)\.?\s*[-–]\s*(20\d\d)[.\-/ ]\s?(\d\d)[.\-/ ]\s?(\d\d)")
+# ---------------- segédfüggvények ----------------
+
+_DATUM = r"(20\d\d)\.\s?(\d\d)\.\s?(\d\d)\.?"
 
 
-def idoszak(szoveg: str) -> tuple[str | None, str | None]:
-    m = IDOSZAK.search(szoveg)
+def idoszak(szoveg: str) -> tuple[date | None, date | None]:
+    m = re.search(r"(?i)(?:elsz[aá]mol[aá]si|teljes[ií]t[eé]si|tárgy)?\s*id[oő]szak[^\d]{0,20}" + _DATUM + r"\s*[–-]\s*" + _DATUM, szoveg)
+    if not m:
+        m = re.search(_DATUM + r"\s*[–-]\s*" + _DATUM, szoveg)
     if not m:
         return None, None
-    return f"{m[1]}-{m[2]}-{m[3]}", f"{m[4]}-{m[5]}-{m[6]}"
+    g = [int(x) for x in m.groups()]
+    return date(g[0], g[1], g[2]), date(g[3], g[4], g[5])
 
 
-def _energiaszamla(dok: Dokumentum, tipus: str, e: Eredmeny) -> None:
-    """Közüzemi számla: elszámolt fogyasztás + mértékegység. A konkrét címkéket a mintacégek számlái alapján finomítjuk."""
-    egysegek = r"(kWh|MWh|MJ|GJ|m3|m³)"
-    talalat = None
-    for cimke in [r"elsz[aá]molt\s+fogyaszt[aá]s", r"fogyaszt[aá]s\s+összesen", r"elsz[aá]molt\s+mennyis[eé]g", r"fogyaszt[aá]s"]:
-        talalat = keres_szam(dok.szoveg, cimke, egysegek)
-        if talalat:
-            break
-    if not talalat:
+def ev_arany(tol: date | None, ig: date | None) -> float:
+    """A számlaidőszak tárgyévre eső hányada (napok arányában, mindkét végpont beleszámít)."""
+    if not tol or not ig:
+        return 1.0
+    osszes = (ig - tol).days + 1
+    bent = (min(ig, EV_VEGE) - max(tol, EV_ELEJE)).days + 1
+    return max(0, bent) / osszes if osszes > 0 else 1.0
+
+
+def sor_ertek(szoveg: str, cimke: str, egyseg: str) -> tuple[float, str] | None:
+    m = re.search(rf"(?im)^.*?{cimke}[^\n\d−-]*?({SZAM})\s*{egyseg}", szoveg)
+    if not m:
+        return None
+    sor = szoveg[m.start():szoveg.find("\n", m.start()) if szoveg.find("\n", m.start()) > 0 else None]
+    return szam(m.group(1)), sor.strip()
+
+
+def meroallas(szoveg: str, melyik: str) -> float | None:
+    r = sor_ertek(szoveg, rf"{melyik}\s+m[eé]r[oő][aá]ll[aá]s", r"(?:kWh|m³|m3|GJ|MJ)")
+    return r[0] if r else None
+
+
+def _tetel(e: Eredmeny, dok, tipus, menny, egys, tol, ig, hely, nyers, **meta) -> Tetel:
+    arany = ev_arany(tol, ig)
+    if arany < 1:
+        e.anomalia("IDOSZAK_ATNYULIK", f"Az időszak ({tol} – {ig}) átnyúlik a tárgyéven; a 2025-re eső "
+                   f"{arany:.4f} hányad számít.", dok.rel)
+    t = Tetel(tipus, menny * arany, egys, tol.isoformat() if tol else None, ig.isoformat() if ig else None,
+              Forras(dok.rel, hely + (f" × {arany:.4f} (napok aránya)" if arany < 1 else ""), nyers),
+              {"nyers_mennyiseg": menny, "arany": arany, **meta})
+    e.tetelek.append(t)
+    return t
+
+
+# ---------------- közüzemi számlák ----------------
+
+def villamos(dok: Dokumentum, e: Eredmeny) -> None:
+    tol, ig = idoszak(dok.szoveg)
+    r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "kWh") or sor_ertek(dok.szoveg, r"fogyaszt[aá]s", "kWh")
+    if not r:
+        r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "MWh")
+        if r:
+            r = (r[0] * 1000, r[1])
+    if not r:
         e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam az elszámolt fogyasztást")
         return
-    szam, sor = talalat
-    egyseg = re.search(egysegek + r"\b", sor[sor.find(str(int(szam)) if szam == int(szam) else ""):]) or re.search(egysegek, sor)
-    egy = egyseg.group(1) if egyseg else "kWh"
+    zold = bool(re.search(r"(?i)sz[aá]rmaz[aá]si\s+garancia|100\s*%\s*meg[uú]jul", dok.szoveg))
+    _tetel(e, dok, "villamos_halozat", r[0], "kWh", tol, ig, "Elszámolt fogyasztás", r[1],
+           nyito=meroallas(dok.szoveg, "nyit[oó]"), zaro=meroallas(dok.szoveg, "z[aá]r[oó]"), megujulo=zold)
+
+
+def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
+    sz = dok.szoveg
+    tol, ig = idoszak(sz)
+    helyesbito = bool(re.search(r"(?i)helyesb[ií]t[oő]\s+sz[aá]mla", sz))
+    if helyesbito:
+        r = sor_ertek(sz, r"helyes\s+mennyis[eé]g[^\n]*?/", "kWh")
+        if r:
+            hz = re.search(r"(?i)helyes\s+z[aá]r[oó]\s+m[eé]r[oő][aá]ll[aá]s:?\s*(" + SZAM + ")", sz)
+            _tetel(e, dok, "foldgaz", r[0], "kWh", tol, ig, "Helyes mennyiség (helyesbítő számla)", r[1],
+                   helyesbito=True, zaro=szam(hz.group(1)) if hz else None)
+            e.anomalia("HELYESBITO_SZAMLA", "Helyesbítő számla: a helyesbített mennyiség érvényes, "
+                       "az eredeti számla nem adódik hozzá.", dok.rel)
+            return
+    nyito, zaro = meroallas(sz, "nyit[oó]"), meroallas(sz, "z[aá]r[oó]")
+    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", "kWh")
+    if r:
+        _tetel(e, dok, "foldgaz", r[0], "kWh", tol, ig, "Elszámolt energia", r[1], nyito=nyito, zaro=zaro)
+        return
+    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", "MJ") or sor_ertek(sz, r"(?:energia|mennyis[eé]g)", "MJ")
+    if r:
+        e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
+        _tetel(e, dok, "foldgaz", r[0] / 3.6, "kWh", tol, ig, "Elszámolt energia (MJ / 3,6)", r[1], nyito=nyito, zaro=zaro)
+        return
+    m3 = sor_ertek(sz, r"(?:elfogyasztott\s+g[aá]zmennyis[eé]g|g[aá]zmennyis[eé]g|fogyaszt[aá]s)", r"(?:m³|m3)")
+    he = sor_ertek(sz, r"h[oő][eé]rt[eé]k", r"MJ/(?:m³|m3)")
+    if m3 and he:
+        _tetel(e, dok, "foldgaz", m3[0] * he[0] / 3.6, "kWh", tol, ig, "m³ × hőérték / 3,6",
+               f"{m3[1]} | {he[1]}", nyito=nyito, zaro=zaro)
+        return
+    e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a földgáz elszámolt energiáját")
+
+
+def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    helyesbito = bool(re.search(r"(?i)helyesb[ií]t|sztorn|korrekci", dok.szoveg))
-    e.tetelek.append(Tetel(tipus, szam, egy, tol, ig, Forras(dok.rel, "Elszámolt fogyasztás", sor),
-                           {"helyesbito": helyesbito, "szkennelt": dok.szkennelt}))
+    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g|h[oő]fogyaszt)", "GJ")
+    if r:
+        e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
+        _tetel(e, dok, "tavho", r[0] * 277.78, "kWh", tol, ig, "Elszámolt hő (GJ × 277,78)", r[1])
+        return
+    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "kWh")
+    if r:
+        _tetel(e, dok, "tavho", r[0], "kWh", tol, ig, "Elszámolt hő", r[1])
+        return
+    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "MWh")
+    if r:
+        _tetel(e, dok, "tavho", r[0] * 1000, "kWh", tol, ig, "Elszámolt hő (MWh)", r[1])
+        return
+    e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
+
+
+def viz(dok: Dokumentum, e: Eredmeny) -> None:
+    tol, ig = idoszak(dok.szoveg)
+    r = sor_ertek(dok.szoveg, r"v[ií]zfogyaszt[aá]s", r"(?:m³|m3)") or sor_ertek(dok.szoveg, r"(?:iv[oó]v[ií]z|fogyaszt[aá]s)", r"(?:m³|m3)")
+    if not r:
+        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a vízfogyasztást")
+        return
+    _tetel(e, dok, "viz", r[0], "m3", tol, ig, "Vízfogyasztás", r[1],
+           nyito=meroallas(dok.szoveg, "nyit[oó]"), zaro=meroallas(dok.szoveg, "z[aá]r[oó]"))
+
+
+def lpg(dok: Dokumentum, e: Eredmeny) -> None:
+    tol, ig = idoszak(dok.szoveg)
+    for sor in dok.szoveg.splitlines():
+        m = (re.search(r"(" + SZAM + r")\s*(db)\b", sor) or re.search(r"(" + SZAM + r")\s*(kg|l|liter)\b", sor))
+        if not m or not re.search(r"(?i)pb|lpg|g[aá]z|palack|propan", sor):
+            continue
+        menny, egys = szam(m.group(1)), m.group(2)
+        if egys == "db":
+            kg_per = re.search(r"(\d+(?:,\d+)?)\s*kg", sor)
+            kg = float(kg_per.group(1).replace(",", ".")) if kg_per else 11.5
+            e.anomalia("MERTEKEGYSEG_DARAB_KG", f"PB-gáz palackszámban számlázva: darab × {kg} kg.", dok.rel)
+            _tetel(e, dok, "lpg_kg", menny * kg, "kg", tol, ig, f"PB-gáz palack (db × {kg} kg)", sor.strip())
+        elif egys == "kg":
+            _tetel(e, dok, "lpg_kg", menny, "kg", tol, ig, "PB-gáz (kg)", sor.strip())
+        else:
+            _tetel(e, dok, "lpg_l", menny, "l", tol, ig, "LPG (liter)", sor.strip())
+
+
+# ---------------- üzemanyagkártya-kivonat ----------------
+
+TRANZ = re.compile(r"^(20\d\d\.\d\d\.\d\d\.?)\s+(.*?)\s+([A-Z]{2,4}-?\d{2,4})\s+(.+?)\s+(" + SZAM + r")\s*(l|liter|db|kg|alk\.?|szolg\.?)\b",
+                   re.IGNORECASE)
+
+
+def termek_tipus(termek: str) -> str | None:
+    t = ekezet_nelkul(termek)
+    if any(x in t for x in ["adblue", "mos", "ablak", "folyadek", "olaj ", "motorolaj", "kave", "etel", "ital", "matrica", "parkol"]):
+        return None
+    if "gazolaj" in t or "diesel" in t or "dizel" in t:
+        return "gazolaj"
+    if "benzin" in t or re.search(r"\b9[58]\b|\b100\b", t):
+        return "benzin"
+    if "lpg" in t or "autogaz" in t:
+        return "lpg_l"
+    return None
+
+
+def uzemanyag(dok: Dokumentum, e: Eredmeny) -> None:
+    nem_uzemanyag = []
+    if dok.szkennelt:
+        from .ocr_uzemanyag import ertelmez_sor
+        for sor in dok.szoveg.splitlines():
+            r = ertelmez_sor(sor)
+            if not r:
+                continue
+            if r["termek"] is None:
+                nem_uzemanyag.append(r["termek_nyers"])
+                continue
+            e.tetelek.append(Tetel(r["termek"], r["mennyiseg"], "l", None, None,
+                                   Forras(dok.rel, f"OCR-tranzakció {r['rendszam']}" + ("" if r["megbizhato"] else " – ELLENŐRIZENDŐ"),
+                                          r["sor"]), {"rendszam": r["rendszam"], "ocr": True}))
+        if nem_uzemanyag:
+            e.anomalia("NEM_UZEMANYAG_TETEL", "Nem üzemanyag tételek kihagyva (AdBlue, mosás, ablakmosó stb.).", dok.rel)
+        return
+    for sor in dok.szoveg.splitlines():
+        m = TRANZ.search(sor.strip())
+        if not m:
+            continue
+        _datum, _kut, rendszam, termek, menny, egys = m.groups()
+        tipus = termek_tipus(termek)
+        if tipus is None:
+            nem_uzemanyag.append(termek.strip())
+            continue
+        t = Tetel(tipus, szam(menny), "l", None, None, Forras(dok.rel, f"Tranzakció {rendszam} {termek.strip()}", sor.strip()),
+                  {"rendszam": rendszam})
+        e.tetelek.append(t)
+    if nem_uzemanyag:
+        e.anomalia("NEM_UZEMANYAG_TETEL", "Nem üzemanyag tételek kihagyva: " + ", ".join(sorted(set(nem_uzemanyag))),
+                   dok.rel)
+
+
+# ---------------- Excel-nyilvántartások ----------------
+
+def _fejlec_sorok(dok: Dokumentum, kulcsszo: str):
+    """Visszaadja (munkalap, fejléc, adatsorok) hármasokat, ahol a fejlécben szerepel a kulcsszó."""
+    for lap, sorok in dok.tablak.items():
+        for i, s in enumerate(sorok):
+            cellak = [ekezet_nelkul(str(c)) if c is not None else "" for c in s]
+            if any(kulcsszo in c for c in cellak):
+                adat = [r for r in sorok[i + 1:] if r and r[0] is not None and "fiktiv" not in ekezet_nelkul(str(r[0]))]
+                yield lap, cellak, adat
+                break
+
+
+def oszlop(fejlec: list[str], *kulcsok: str) -> int | None:
+    for k in kulcsok:
+        for i, c in enumerate(fejlec):
+            if k in c:
+                return i
+    return None
+
+
+def napelem(dok: Dokumentum, e: Eredmeny) -> None:
+    for lap, fej, adat in _fejlec_sorok(dok, "helyben"):
+        i = oszlop(fej, "helyben")
+        for r in adat:
+            if isinstance(r[i], (int, float)) and "ossz" not in ekezet_nelkul(str(r[0])):
+                e.tetelek.append(Tetel("napelem_sajat", float(r[i]), "kWh", None, None,
+                                       Forras(dok.rel, f"{lap} – {r[0]} – Helyben felhasznált", str(r[i]))))
+        return
+
+
+def hulladek(dok: Dokumentum, e: Eredmeny) -> None:
+    for lap, fej, adat in _fejlec_sorok(dok, "kezelesi kod"):
+        i_kod, i_menny, i_egys = oszlop(fej, "hulladekkod", "hak", "kod"), oszlop(fej, "mennyiseg"), oszlop(fej, "mertekegyseg", "egyseg")
+        i_kez, i_vesz = oszlop(fej, "kezelesi kod"), oszlop(fej, "veszelyes")
+        egysegek = set()
+        for r in adat:
+            if r[i_menny] is None:
+                continue
+            egys = str(r[i_egys]).strip().lower() if i_egys is not None else "t"
+            egysegek.add(egys)
+            menny = float(r[i_menny]) if isinstance(r[i_menny], (int, float)) else szam(str(r[i_menny]))
+            tonna = menny / 1000 if egys == "kg" else menny
+            kod = str(r[i_kod]) if i_kod is not None else ""
+            veszelyes = "*" in kod or (i_vesz is not None and ekezet_nelkul(str(r[i_vesz])).startswith("igen"))
+            kezeles = str(r[i_kez]).strip().upper() if i_kez is not None else ""
+            e.tetelek.append(Tetel("hulladek", tonna, "t", str(r[1]) if len(r) > 1 else None, None,
+                                   Forras(dok.rel, f"{lap} – {r[0]} ({kod}, {kezeles})", f"{menny} {egys}"),
+                                   {"veszelyes": "*" in kod, "kezeles": kezeles, "veszelyes_jelolt": veszelyes}))
+        if "t" in egysegek and len(egysegek) > 1:
+            e.anomalia("MERTEKEGYSEG_TONNA", "Az igazolásokon vegyesen kg és tonna szerepel – egységesen tonnára váltva.",
+                       dok.rel)
+        return
+
+
+def hr(dok: Dokumentum, e: Eredmeny) -> None:
+    for lap, fej, adat in _fejlec_sorok(dok, "nem"):
+        if oszlop(fej, "belepes") is None:
+            continue
+        e.tetelek.append(Tetel("hr_tabla", 0, "", meta={"fejlec": fej, "sorok": adat, "lap": lap},
+                               forras=Forras(dok.rel, lap)))
+    for lap, fej, adat in _fejlec_sorok(dok, "ledolgozott"):
+        i = oszlop(fej, "ledolgozott")
+        orak = [float(r[i]) for r in adat if isinstance(r[i], (int, float)) and "ossz" not in ekezet_nelkul(str(r[0]))]
+        e.tetelek.append(Tetel("ledolgozott_ora", sum(orak), "óra", forras=Forras(dok.rel, f"{lap} – havi összeg", "")))
+
+
+def baleset(dok: Dokumentum, e: Eredmeny) -> None:
+    for lap, fej, adat in _fejlec_sorok(dok, "munkakeptelenseg"):
+        i_nap, i_hal = oszlop(fej, "munkakeptelenseg"), oszlop(fej, "halalos")
+        for r in adat:
+            nap = r[i_nap]
+            try:
+                nap = float(nap)
+            except (TypeError, ValueError):
+                nap = 0.0
+            halalos = i_hal is not None and ekezet_nelkul(str(r[i_hal])).startswith("igen")
+            e.tetelek.append(Tetel("baleset_bejegyzes", nap, "nap", str(r[0]), None,
+                                   Forras(dok.rel, f"{lap} – {r[0]}", " | ".join(str(c) for c in r)),
+                                   {"halalos": halalos}))
+        return
+
+
+def flotta(dok: Dokumentum, e: Eredmeny) -> None:
+    for lap, fej, adat in _fejlec_sorok(dok, "rendszam"):
+        for r in adat:
+            if r[0]:
+                e.tetelek.append(Tetel("flotta_jarmu", 0, "", forras=Forras(dok.rel, lap), meta={"rendszam": str(r[0]).strip()}))
+        return
+
+
+def cegadatok(dok: Dokumentum, e: Eredmeny) -> None:
+    try:
+        d = json.loads(dok.szoveg)
+    except json.JSONDecodeError:
+        return
+    e.tetelek.append(Tetel("cegadatok", 0, "", forras=Forras(dok.rel, "cégadatok"), meta=d))
+
+
+KEZELOK = {"villamos": villamos, "foldgaz": foldgaz, "tavho": tavho, "viz": viz, "lpg": lpg,
+           "uzemanyag": uzemanyag, "napelem": napelem, "hulladek": hulladek, "hr": hr, "baleset": baleset,
+           "flotta": flotta, "cegadatok": cegadatok}
 
 
 def kinyer(dok: Dokumentum, e: Eredmeny) -> str:
     tipus = felismer_tipus(dok)
     if dok.szkennelt:
-        e.anomalia("SZKENNELT_DOKUMENTUM", "Csak képként létezik, OCR-rel olvastuk ki – ellenőrizze az értéket.", dok.rel)
-    if tipus in {"villamos", "foldgaz", "tavho"} and dok.ut.suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg"}:
-        _energiaszamla(dok, tipus, e)
+        e.anomalia("SZKENNELT_DOKUMENTUM", "A dokumentum csak képként létezik, OCR-rel olvastuk ki – ellenőrizze.", dok.rel)
+    kezelo = KEZELOK.get(tipus)
+    if kezelo:
+        kezelo(dok, e)
     return tipus

@@ -1,41 +1,53 @@
-"""A teljes feldolgozás egy cégre: beolvasás → kinyerés → anomáliák → számítás → hiánypótlás."""
+"""A teljes feldolgozás egy cégre: beolvasás → kinyerés → tisztítás → számítás → hiánypótlás."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from .anomaliak import ellenoriz_tetelek
+from . import szamitas as sz
 from .kerdesek import KERDESEK, ertelmez
 from .kinyeres import kinyer
 from .modell import Eredmeny, Ertek
 from .olvaso import beolvas_mappa
-from .szamitas import Tenyezok, energia_es_kibocsatas, szarmaztatott
 
-TAMOGATO = Path(__file__).resolve().parent.parent / "adatok"
+ADATOK = Path(__file__).resolve().parent.parent / "adatok"
 
 
 def feldolgoz(ceg_mappa: Path, ceg_kod: str, valaszok: dict | None = None,
               tenyezok_ut: Path | None = None) -> Eredmeny:
     e = Eredmeny(ceg=ceg_kod)
-    doks = beolvas_mappa(ceg_mappa)
-    for dok in doks:
+    for dok in beolvas_mappa(ceg_mappa):
         kinyer(dok, e)
 
-    ellenoriz_tetelek(e)
+    sz.helyesbites(e)
+    sz.hianyzo_honapok(e)
+    sz.kiugro(e)
+    sz.flotta_valtozas(e)
 
-    # Tulajdonosi válaszok (hiánypótló párbeszéd) – a dokumentumból kiolvasott értéket nem írják felül,
-    # csak azt pótolják, ami hiányzik.
+    tenyezok = sz.betolt_tenyezok(tenyezok_ut or ADATOK / "emisszios_tenyezok.json")
+    sz.energia(e, tenyezok)
+    sz.viz_hulladek(e)
+    sz.munkaero(e)
+    arbevetel = sz.cegadatok(e)
+
+    # Hiánypótló párbeszéd: a tulajdonos válaszai csak azt pótolják, ami a dokumentumokból nem jött ki.
     valaszok = valaszok or {}
-    seged = {}
     for k in KERDESEK:
         v = ertelmez(k, valaszok.get(k.kulcs))
         if v is None:
             continue
-        if k.kulcs.isupper() and len(k.kulcs) == 3 and k.kulcs not in e.ertekek:
+        if k.kulcs == "ARBEVETEL":
+            arbevetel = arbevetel or v
+        elif k.kulcs not in e.ertekek:
             e.ertekek[k.kulcs] = Ertek(k.kulcs, v, kezi=True)
-        else:
-            seged[k.kulcs] = v
 
-    tenyezok = Tenyezok.betolt(tenyezok_ut or TAMOGATO / "tenyezok.json")
-    energia_es_kibocsatas(e, tenyezok, seged.get("ARBEVETEL"))
-    szarmaztatott(e)
+    sz.intenzitas(e, arbevetel)
+    e.hianyzo_kerdesek = [h for h in e.hianyzo_kerdesek]
     return e
+
+
+def nyitott_kerdesek(e: Eredmeny) -> list:
+    """Azok a kérdések, amelyekre a dokumentumokból nem lett válasz."""
+    meglevo = set(e.ertekek)
+    if "G04" in meglevo:
+        meglevo.add("ARBEVETEL")
+    return [k for k in KERDESEK if k.kulcs not in meglevo]

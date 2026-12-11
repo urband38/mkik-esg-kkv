@@ -14,7 +14,7 @@ class Kerdes:
 
 
 KERDESEK = [
-    Kerdes("ARBEVETEL", "Mennyi volt a cég 2025-ös nettó árbevétele forintban?", "szam",
+    Kerdes("ARBEVETEL", "Mennyi volt a cég 2025-ös nettó árbevétele (millió Ft)?", "szam",
            "A beszámolóban vagy a főkönyvben találja. Ebből számoljuk az ÜHG-intenzitást."),
     Kerdes("T01", "Mekkora a telephely teljes területe (m²)?", "egesz", "A tulajdoni lapon vagy a bérleti szerződésben szerepel."),
     Kerdes("T02", "Ebből mekkora rész beépített vagy burkolt (épület, beton, aszfalt) (m²)?", "egesz"),
