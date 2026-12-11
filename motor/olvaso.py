@@ -75,7 +75,8 @@ def olvas_kep(dok: Dokumentum) -> None:
         if kep.width * kep.height > 4 * OCR_MAX_PIXEL:
             raise ValueError(f"túl nagy kép ({kep.width}×{kep.height} px)")
         if kep.width * kep.height > OCR_MAX_PIXEL:
-            kep.thumbnail((int(kep.width * (OCR_MAX_PIXEL / (kep.width * kep.height)) ** 0.5),) * 2)
+            k = (OCR_MAX_PIXEL / (kep.width * kep.height)) ** 0.5  # arányos kicsinyítés (álló/keskeny kép is)
+            kep.thumbnail((max(1, int(kep.width * k)), max(1, int(kep.height * k))))
         dok.szoveg = _ocr(kep)
     dok.oldalak = [dok.szoveg]
 

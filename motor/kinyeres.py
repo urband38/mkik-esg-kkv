@@ -100,6 +100,9 @@ def sor_ertek(szoveg: str, cimke: str, egyseg: str) -> tuple[float, str] | None:
     return szam(m.group(1)), sor.strip()
 
 
+# előző/halmozott időszaki összehasonlító sor („Előző év azonos időszakának fogyasztása”, „Év eleje óta halmozott”);
+# az „előző leolvasás óta” NEM ilyen – az a tárgyidőszak fogyasztása.
+_ELOZO = r"el[oő]z[oő]\s+(?:[eé]v|[eé]vi|id[oő]szak\S*|h[oó]nap\S*|sz[aá]ml\S*)|tavaly|m[uú]lt\s+[eé]v|halmozott|kumul|[eé]v\s+elej"
 _MEROSOR = re.compile(r"(?i)m[eé]r[oő][aá]ll[aá]s|m[eé]r[oő]\S*\s+(?:nyit[oó]|z[aá]r[oó])|(?:nyit[oó]|z[aá]r[oó])\s+[aá]ll[aá]s")
 
 
@@ -107,7 +110,17 @@ def mero_nelkul(szoveg: str) -> str:
     """A szöveg a mérőállás-sorok nélkül – a tág címkéjű kereséshez, hogy ne a mérőállást olvassuk ki.
     (Az egységáras tételsor maradhat: a sor_ertek a mértékegységet közvetlenül a szám után várja, így a
     „5,94 Ft/MJ” nem ad hamis egyezést.)"""
-    return "\n".join(sor for sor in szoveg.splitlines() if not _MEROSOR.search(sor))
+    return "\n".join(x for x in (elozo_nelkul(sor) for sor in szoveg.splitlines() if not _MEROSOR.search(sor)) if x)
+
+
+def elozo_nelkul(sor: str) -> str:
+    """A sor az előző/halmozott időszaki összehasonlítás nélkül: „Tárgyévi 182,4 GJ (előző év: 190,0 GJ)” →
+    „Tárgyévi 182,4 GJ”; ha a sor maga az összehasonlítás („Előző év … 41 200 kWh”), üres."""
+    m = re.search(r"(?i)" + _ELOZO, sor)
+    if not m:
+        return sor
+    eleje = sor[:m.start()].rstrip(" ([,;–-")
+    return eleje if re.search(r"\d", eleje) else ""
 
 
 def meroallas(szoveg: str, melyik: str) -> float | None:
@@ -138,7 +151,7 @@ def llm_tartalek(dok: Dokumentum, e: Eredmeny, tipus: str, mit: str, egyseg: str
         return False
     tol, ig = idoszak(dok.szoveg)
     kapott = str(adat.get("egyseg", "")).lower()
-    if kapott and kapott not in str(adat.get("idezet", "")).lower():
+    if kapott and kapott.replace("³", "3") not in str(adat.get("idezet", "")).lower().replace("³", "3"):
         return False  # az egységnek is az idézett sorban kell állnia (különben ×277,78 is becsúszhat)
     if egyseg == "kWh":
         szorzo *= {"gj": 277.78, "mj": 1 / 3.6, "mwh": 1000.0}.get(kapott, 1.0)
@@ -194,6 +207,17 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
         e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
         _tetel(e, dok, "foldgaz", r[0] / 3.6, "kWh", tol, ig, "Elszámolt energia (MJ / 3,6)", r[1], nyito=nyito, zaro=zaro)
         return
+    m = re.search(r"(?im)^.*?(?:elsz[aá]molt|energia|mennyis[eé]g)[^\n\d]*?\((kWh|MJ)\)[^\n\d]*?(" + SZAM + ")",
+                  mero_nelkul(sz))
+    if m:  # egység a szám előtt: „Elszámolt energia (MJ) 140 019”
+        sor = m.group(0).strip()
+        if m.group(1).lower() == "mj":
+            e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
+            _tetel(e, dok, "foldgaz", szam(m.group(2)) / 3.6, "kWh", tol, ig, "Elszámolt energia (MJ / 3,6)", sor,
+                   nyito=nyito, zaro=zaro)
+        else:
+            _tetel(e, dok, "foldgaz", szam(m.group(2)), "kWh", tol, ig, "Elszámolt energia", sor, nyito=nyito, zaro=zaro)
+        return
     m3 = sor_ertek(sz, r"(?:elfogyasztott\s+g[aá]zmennyis[eé]g|g[aá]zmennyis[eé]g|fogyaszt[aá]s)", r"(?:m³|m3)")
     he = sor_ertek(sz, r"h[oő][eé]rt[eé]k", r"MJ/(?:m³|m3)")
     if m3 and he:
@@ -215,8 +239,9 @@ def _hosorok(szoveg: str) -> list[tuple[float, str, str]]:
     for sor in mero_nelkul(szoveg).splitlines():
         if not re.search(r"(?i)" + _HO_CIMKE, sor) or re.search(r"(?i)teljes[ií]tm[eé]ny|GJ/h|l[eé]gm", sor):
             continue
-        if re.search(r"(?i)\bFt\b(?!\s*/)|[eé]v\s+eleje|halmozott|kumul|el[oő]z[oő]|tavaly|m[uú]lt\s+[eé]v", sor):
-            continue  # pénzösszeg, halmozott vagy előző időszaki érték
+        sor = elozo_nelkul(sor)  # halmozott vagy előző időszaki összehasonlító érték le
+        if not sor:
+            continue
         m = (re.search(r"(?i)(?<![\d.,])(" + SZAM + r")\s*(GJ|MJ|MWh|kWh)\b", sor)
              or re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(?<![\d.,])(" + SZAM + r")", sor))
         if not m:
@@ -246,7 +271,7 @@ def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     else:
         valasztott = sorok[:1]
     if not valasztott:  # tartalék: a díjtétel sorában álló GJ-mennyiség (pl. „Hődíj 45,5 GJ 7 000 Ft/GJ”)
-        for sor in dok.szoveg.splitlines():
+        for sor in mero_nelkul(dok.szoveg).splitlines():
             m = re.search(r"(?<![\d.,])(" + SZAM + r")\s*GJ\b(?!\s*/)", sor)
             if m and re.search(r"(?i)h[oő]", sor) and not re.search(r"(?i)m[eé]r[oő]|[aá]ll[aá]s|GJ/h", sor):
                 valasztott = [(szam(m.group(1)) * 277.78, "GJ", sor.strip())]
