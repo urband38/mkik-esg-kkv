@@ -23,10 +23,25 @@ from motor.folyamat import feldolgoz, nyitott_kerdesek
 from motor.jelentes import FIGYELMEZTETES, fejlesztesi_javaslatok, kerdoiv_pdf, kerdoiv_sorok, kerdoiv_xlsx, pdf_jelentes
 from motor.mezok import MEZOK
 from motor.modell import Ertek
+from motor.olvaso import zip_gyanus
 
 CEGEK = {"01": "Kovászos Kenyér Kft.", "02": "Precízfém Kft.", "03": "Tiszaút Trans Kft.", "04": "PapírPont Nyomda Kft."}
 ENGEDELYEZETT = {".zip", ".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".csv", ".json"}
 ZIP_MAX_FAJL, ZIP_MAX_BAJT = 2000, 300 * 1024 * 1024  # zip-bomba védelem
+MAX_FELTOLTOTT_FAJL = 500
+
+
+def regi_ideiglenesek_torlese(perc: int = 60) -> None:
+    """A nyilvános demón a feltöltött céges adatok legfeljebb kb. egy óráig maradnak a szerveren."""
+    import time
+    hatar = time.time() - perc * 60
+    for p in Path(tempfile.gettempdir()).glob("*"):
+        if p.is_dir() and p.name.startswith(("ceg_", "ki_")):
+            try:
+                if p.stat().st_mtime < hatar:
+                    shutil.rmtree(p, ignore_errors=True)
+            except OSError:
+                pass
 TIPUS_NEV = {"villamos": "villamosenergia-számla", "foldgaz": "földgázszámla", "tavho": "távhőszámla", "viz": "víziközmű-számla",
              "lpg": "PB-gáz számla", "uzemanyag": "üzemanyagkártya-kivonat", "napelem": "napelemes termelés",
              "hulladek": "hulladékátadási igazolások", "hr": "bérszámfejtés / létszám", "baleset": "munkabaleseti napló",
@@ -215,24 +230,31 @@ def nezet_dokumentumok():
         if S.get("feltoltes_kulcs") != kulcs:
             if S.get("mappa_gyoker"):
                 shutil.rmtree(S.mappa_gyoker, ignore_errors=True)  # az előző feltöltés adatai ne maradjanak a szerveren
+            regi_ideiglenesek_torlese()
+            if len(feltoltott) > MAX_FELTOLTOTT_FAJL or sum(f.size for f in feltoltott) > ZIP_MAX_BAJT:
+                st.error(f"Egyszerre legfeljebb {MAX_FELTOLTOTT_FAJL} fájl és összesen {ZIP_MAX_BAJT // 2**20} MB tölthető fel.")
+                st.stop()
             mappa = Path(tempfile.mkdtemp(prefix="ceg_"))
             S.mappa_gyoker = str(mappa)
+            keret = ZIP_MAX_BAJT  # az összes ZIP kibontott méretére közös keret
             for f in feltoltott:
-                nev = Path(f.name.replace("\\", "/")).name  # csak a fájlnév: kliens által küldött ../ vagy abszolút út kizárva
+                nev = Path(f.name.replace("\\", "/").replace("\x00", "")).name  # csak a fájlnév: ../ vagy abszolút út kizárva
                 kit = Path(nev).suffix.lower()
-                if not nev or nev in (".", "..") or kit not in ENGEDELYEZETT:
-                    st.warning(f"Kihagyott fájl (nem támogatott típus): {nev or f.name}")
+                if not nev or nev in (".", "..") or kit not in ENGEDELYEZETT or len(nev.encode()) > 200:
+                    st.warning(f"Kihagyott fájl (nem támogatott típus vagy név): {nev[:80] or '?'}")
                     continue
-                if kit == ".zip":
-                    with zipfile.ZipFile(io.BytesIO(f.getvalue())) as z:
-                        tagok = z.infolist()
-                        if (len(tagok) > ZIP_MAX_FAJL or sum(t.file_size for t in tagok) > ZIP_MAX_BAJT
-                                or any(t.compress_size and t.file_size / t.compress_size > 200 for t in tagok)):
-                            st.error("A ZIP túl nagy vagy gyanúsan tömörített (zip-bomba védelem) – nem bontottuk ki.")
-                            continue
-                        z.extractall(mappa)
-                elif nev != "tulajdonosi_valaszok.md":
-                    (mappa / nev).write_bytes(f.getvalue())
+                try:
+                    if kit == ".zip":
+                        with zipfile.ZipFile(io.BytesIO(f.getvalue())) as z:
+                            if zip_gyanus(z, keret, ZIP_MAX_FAJL):
+                                st.error("A ZIP túl nagy vagy gyanúsan tömörített (zip-bomba védelem) – nem bontottuk ki.")
+                                continue
+                            keret -= sum(t.file_size for t in z.infolist())
+                            z.extractall(mappa)
+                    elif nev != "tulajdonosi_valaszok.md":
+                        (mappa / nev).write_bytes(f.getvalue())
+                except (zipfile.BadZipFile, OSError, ValueError, RuntimeError) as hiba:
+                    st.warning(f"A(z) {nev[:80]} nem dolgozható fel ({type(hiba).__name__}) – kihagytuk.")
             elemek = [p for p in mappa.iterdir() if not p.name.startswith(("__MACOSX", "."))]
             if len(elemek) == 1 and elemek[0].is_dir():
                 mappa = elemek[0]

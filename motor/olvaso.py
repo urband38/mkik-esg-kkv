@@ -34,10 +34,27 @@ OCR_MAX_OLDAL = 40
 OCR_MAX_PIXEL = 40_000_000  # ~A4 300 dpi-n 8,7 M pixel; ennél sokkal nagyobb oldal csak kisebb felbontással
 
 
+PDF_MAX_PT = 14_400          # a PDF-szabvány legnagyobb oldalmérete (200 hüvelyk)
+XLSX_MAX_BAJT = 50 * 1024 * 1024
+
+
 def _ocr_felbontas(oldal) -> int:
-    """300 dpi, de egy óriási (pl. 200×200 cm-es) oldal ne fogyassza el a memóriát renderelés közben."""
-    terulet = float(oldal.width) * float(oldal.height) / 72 ** 2  # négyzethüvelyk
-    return max(10, min(300, int((OCR_MAX_PIXEL / terulet) ** 0.5))) if terulet > 0 else 300
+    """300 dpi, de egy óriási oldal ne fogyassza el a memóriát renderelés közben. Szabványon kívüli vagy
+    csak 50 dpi alatt renderelhető oldalnál hibát dobunk (a fájl hibaként jelenik meg, a futás megy tovább)."""
+    w, h = float(oldal.width), float(oldal.height)
+    if w <= 0 or h <= 0 or w > PDF_MAX_PT or h > PDF_MAX_PT:
+        raise ValueError(f"szabványon kívüli PDF-oldalméret ({w:.0f}×{h:.0f} pt)")
+    dpi = min(300, int((OCR_MAX_PIXEL / (w * h / 72 ** 2)) ** 0.5))
+    if dpi < 50:
+        raise ValueError(f"túl nagy PDF-oldal az OCR-hez ({w:.0f}×{h:.0f} pt)")
+    return dpi
+
+
+def zip_gyanus(z, max_bajt: int, max_fajl: int = 2000) -> bool:
+    """Zip-bomba szűrő (ZIP és XLSX): fájlszám, kibontott összméret, tömörítési arány."""
+    tagok = z.infolist()
+    return (len(tagok) > max_fajl or sum(t.file_size for t in tagok) > max_bajt
+            or any(t.compress_size and t.file_size / t.compress_size > 200 for t in tagok))
 
 
 def olvas_pdf(dok: Dokumentum) -> None:
@@ -54,12 +71,22 @@ def olvas_pdf(dok: Dokumentum) -> None:
 def olvas_kep(dok: Dokumentum) -> None:
     from PIL import Image
     dok.szkennelt = True
-    dok.szoveg = _ocr(Image.open(dok.ut))
+    with Image.open(dok.ut) as kep:  # a méret dekódolás nélkül ismert
+        if kep.width * kep.height > 4 * OCR_MAX_PIXEL:
+            raise ValueError(f"túl nagy kép ({kep.width}×{kep.height} px)")
+        if kep.width * kep.height > OCR_MAX_PIXEL:
+            kep.thumbnail((int(kep.width * (OCR_MAX_PIXEL / (kep.width * kep.height)) ** 0.5),) * 2)
+        dok.szoveg = _ocr(kep)
     dok.oldalak = [dok.szoveg]
 
 
 def olvas_excel(dok: Dokumentum) -> None:
+    import zipfile
+
     import openpyxl
+    with zipfile.ZipFile(dok.ut) as z:
+        if zip_gyanus(z, XLSX_MAX_BAJT):
+            raise ValueError("túl nagy vagy gyanúsan tömörített Excel-fájl")
     wb = openpyxl.load_workbook(dok.ut, data_only=True)
     reszek = []
     for ws in wb.worksheets:

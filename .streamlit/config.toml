@@ -10,3 +10,6 @@ backgroundColor = "#F2F8F4"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#0A1F17"
 font = "sans serif"
+
+[client]
+showErrorDetails = false

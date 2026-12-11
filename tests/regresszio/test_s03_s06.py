@@ -10,8 +10,15 @@ def test_a4_marad_300_dpi():
 
 
 def test_oriasi_oldal_kisebb_felbontas():
-    dpi = _ocr_felbontas(SimpleNamespace(width=14400, height=14400))
-    assert (14400 / 72 * dpi) ** 2 <= 40_000_000 * 1.01
+    dpi = _ocr_felbontas(SimpleNamespace(width=5000, height=5000))
+    assert dpi >= 50 and (5000 / 72 * dpi) ** 2 <= 40_000_000 * 1.01
+
+
+def test_szabvanyon_kivuli_oldal_hiba():  # S2-01
+    import pytest
+    for w in (14400, 200_000):
+        with pytest.raises(ValueError):
+            _ocr_felbontas(SimpleNamespace(width=w, height=w))
 
 
 def _valasz(monkeypatch, valasz):
