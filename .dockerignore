@@ -2,3 +2,7 @@
 verseny
 kimenetek
 __pycache__
+.env
+.env.*
+tests/
+kimenetek/
