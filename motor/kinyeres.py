@@ -16,7 +16,7 @@ from .olvaso import Dokumentum, hu_szam
 EV = 2025
 EV_ELEJE, EV_VEGE = date(EV, 1, 1), date(EV, 12, 31)
 
-SZAM = r"-?−?\d{1,3}(?:[  ]\d{3})*(?:,\d+)?|-?−?\d+(?:,\d+)?"
+SZAM = r"-?−?\d{1,3}(?:[  .]\d{3})+(?:,\d+)?|-?−?\d+(?:[.,]\d+)?"
 
 
 def ekezet_nelkul(s: str) -> str:
@@ -100,6 +100,14 @@ def sor_ertek(szoveg: str, cimke: str, egyseg: str) -> tuple[float, str] | None:
     return szam(m.group(1)), sor.strip()
 
 
+_MEROSOR = re.compile(r"(?i)m[eé]r[oő][aá]ll[aá]s|m[eé]r[oő]\S*\s+(?:nyit[oó]|z[aá]r[oó])|(?:nyit[oó]|z[aá]r[oó])\s+[aá]ll[aá]s|Ft\s*/|egys[eé]g[aá]r")
+
+
+def mero_nelkul(szoveg: str) -> str:
+    """A szöveg a mérőállás- és egységár-sorok nélkül – a tág címkéjű kereséshez, hogy ne a mérőállást olvassuk ki."""
+    return "\n".join(sor for sor in szoveg.splitlines() if not _MEROSOR.search(sor))
+
+
 def meroallas(szoveg: str, melyik: str) -> float | None:
     r = sor_ertek(szoveg, rf"{melyik}\s+m[eé]r[oő][aá]ll[aá]s", r"(?:kWh|m³|m3|GJ|MJ)")
     return r[0] if r else None
@@ -139,7 +147,7 @@ def llm_tartalek(dok: Dokumentum, e: Eredmeny, tipus: str, mit: str, egyseg: str
 
 def villamos(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "kWh") or sor_ertek(dok.szoveg, r"fogyaszt[aá]s", "kWh")
+    r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "kWh") or sor_ertek(mero_nelkul(dok.szoveg), r"fogyaszt[aá]s", "kWh")
     if not r:
         r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "MWh")
         if r:
@@ -171,7 +179,7 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
     if r:
         _tetel(e, dok, "foldgaz", r[0], "kWh", tol, ig, "Elszámolt energia", r[1], nyito=nyito, zaro=zaro)
         return
-    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", "MJ") or sor_ertek(sz, r"(?:energia|mennyis[eé]g)", "MJ")
+    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", "MJ") or sor_ertek(mero_nelkul(sz), r"(?:energia|mennyis[eé]g)", "MJ")
     if r:
         e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
         _tetel(e, dok, "foldgaz", r[0] / 3.6, "kWh", tol, ig, "Elszámolt energia (MJ / 3,6)", r[1], nyito=nyito, zaro=zaro)
@@ -188,22 +196,24 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
 
 def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g|h[oő]fogyaszt)", "GJ")
+    tiszta = mero_nelkul(dok.szoveg)
+    r = (sor_ertek(tiszta, r"elsz[aá]molt\s+(?:h[oő]mennyis[eé]g|h[oő]|energia|fogyaszt[aá]s)", "GJ")
+         or sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g|h[oő]fogyaszt)", "GJ"))
     if r:
         e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
         _tetel(e, dok, "tavho", r[0] * 277.78, "kWh", tol, ig, "Elszámolt hő (GJ × 277,78)", r[1])
         return
-    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "kWh")
+    r = sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "kWh")
     if r:
         _tetel(e, dok, "tavho", r[0], "kWh", tol, ig, "Elszámolt hő", r[1])
         return
-    r = sor_ertek(dok.szoveg, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "MWh")
+    r = sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "MWh")
     if r:
         _tetel(e, dok, "tavho", r[0] * 1000, "kWh", tol, ig, "Elszámolt hő (MWh)", r[1])
         return
     # tartalék: az első olyan sor, amelyben GJ-mennyiség áll (nem mérőállás, nem egységár)
-    for sor in dok.szoveg.splitlines():
-        if re.search(r"(?i)m[eé]r[oő][aá]ll[aá]s|Ft\s*/\s*GJ|teljes[ií]tm[eé]ny|GJ/h", sor):
+    for sor in tiszta.splitlines():
+        if re.search(r"(?i)teljes[ií]tm[eé]ny|GJ/h", sor):
             continue
         m = re.search(r"(" + SZAM + r")\s*GJ\b", sor)
         if m:
@@ -216,7 +226,7 @@ def tavho(dok: Dokumentum, e: Eredmeny) -> None:
 
 def viz(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    r = sor_ertek(dok.szoveg, r"v[ií]zfogyaszt[aá]s", r"(?:m³|m3)") or sor_ertek(dok.szoveg, r"(?:iv[oó]v[ií]z|fogyaszt[aá]s)", r"(?:m³|m3)")
+    r = sor_ertek(dok.szoveg, r"v[ií]zfogyaszt[aá]s", r"(?:m³|m3)") or sor_ertek(mero_nelkul(dok.szoveg), r"(?:iv[oó]v[ií]z|fogyaszt[aá]s)", r"(?:m³|m3)")
     if not r:
         if not llm_tartalek(dok, e, "viz", "a vízszámlán elszámolt vízfogyasztás", "m3"):
             e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a vízfogyasztást")
