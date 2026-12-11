@@ -39,3 +39,17 @@ def test_llm_ertek_az_idezetben(monkeypatch):
 def test_llm_nem_szam_ertek(monkeypatch):
     _valasz(monkeypatch, '{"ertek": "sok", "egyseg": "kWh", "idezet": "Elszámolt fogyasztás 3 100 kWh"}')
     assert llm.kinyer_ertek("Elszámolt fogyasztás 3 100 kWh\n", "fogyasztás") is None
+
+
+def test_s2_07_llm_egyseg_az_idezetben(monkeypatch):
+    from pathlib import Path
+
+    from motor.kinyeres import llm_tartalek
+    from motor.modell import Eredmeny
+    from motor.olvaso import Dokumentum
+    _valasz(monkeypatch, '{"ertek": 3100, "egyseg": "GJ", "idezet": "Hőfogyasztás 3 100 kWh"}')
+    e = Eredmeny("04")
+    d = Dokumentum(ut=Path("a"), rel="a", szoveg="Hőfogyasztás 3 100 kWh\n")
+    assert llm_tartalek(d, e, "tavho", "hő", "kWh") is False and not e.tetelek
+    _valasz(monkeypatch, '{"ertek": true, "egyseg": "kWh", "idezet": "Hőfogyasztás 3 100 kWh"}')
+    assert llm.kinyer_ertek("Hőfogyasztás 3 100 kWh\n", "hő") is None

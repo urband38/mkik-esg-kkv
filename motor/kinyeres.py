@@ -138,6 +138,8 @@ def llm_tartalek(dok: Dokumentum, e: Eredmeny, tipus: str, mit: str, egyseg: str
         return False
     tol, ig = idoszak(dok.szoveg)
     kapott = str(adat.get("egyseg", "")).lower()
+    if kapott and kapott not in str(adat.get("idezet", "")).lower():
+        return False  # az egységnek is az idézett sorban kell állnia (különben ×277,78 is becsúszhat)
     if egyseg == "kWh":
         szorzo *= {"gj": 277.78, "mj": 1 / 3.6, "mwh": 1000.0}.get(kapott, 1.0)
     _tetel(e, dok, tipus, float(adat["ertek"]) * szorzo, egyseg, tol, ig, f"{mit} – nyelvi modell olvasta ki, ELLENŐRIZENDŐ",

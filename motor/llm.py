@@ -66,6 +66,8 @@ def kinyer_ertek(dokumentum_szoveg: str, mit: str) -> dict | None:
         return None
     # …és a visszaadott számnak szerepelnie kell az idézett sorban (prompt injection / tévesztés ellen).
     from .olvaso import _SZAM, hu_szam
+    if isinstance(adat.get("ertek"), bool):
+        return None
     try:
         ertek = float(adat.get("ertek"))
     except (TypeError, ValueError):
