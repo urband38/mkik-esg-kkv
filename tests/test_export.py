@@ -26,5 +26,9 @@ def test_tipusok_es_teljesseg():
 
 
 def test_hianyzo_mezo_hiba():
-    adat = kimenet_dict(Eredmeny("04"))
+    adat = kimenet_dict(Eredmeny("04"), kitolt=False)
     assert any("Hiányzó mező" in h for h in formatum_hibak(adat))
+
+
+def test_hianyzo_mezo_kitoltve_tipushelyes():
+    assert formatum_hibak(kimenet_dict(Eredmeny("04"))) == []

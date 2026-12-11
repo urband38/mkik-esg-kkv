@@ -130,9 +130,10 @@ if e.hianyzo_kerdesek:
 # ---------------- 4. Letöltés ----------------
 st.header("4. Letöltés")
 adat = kimenet_dict(e)
-hibak = formatum_hibak(adat)
+hibak = formatum_hibak(kimenet_dict(e, kitolt=False))
 if hibak:
-    st.error("A gépi formátum még nem teljes:\n\n" + "\n".join(f"- {h}" for h in hibak[:15]))
+    st.warning("Hiányzó adatok – a gépi fájlban alapértelmezett (0 / nem) érték szerepel helyettük:\n\n"
+               + "\n".join(f"- {h}" for h in hibak[:15]))
 kimenet = Path(tempfile.mkdtemp(prefix="ki_"))
 pdf_jelentes(e, cegnev, kimenet / "jelentes.pdf")
 kerdoiv_xlsx(e, cegnev, kimenet / "kerdoiv.xlsx")

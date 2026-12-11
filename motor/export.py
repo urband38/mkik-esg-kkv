@@ -54,7 +54,14 @@ def formatum_hibak(adat: dict) -> list[str]:
     return hibak
 
 
-def kimenet_dict(eredmeny: Eredmeny) -> dict:
+def _alapertek(kod: str):
+    """Hiányzó adatnál is típushelyes értéket adunk (különben a feltöltőfelület az egész fájlt elutasítja);
+    a felület és a forrás-mező jelzi, hogy ez nem mért adat."""
+    t = MEZOK[kod].tipus
+    return False if t == "logikai" else (0 if t == "egesz" else 0.0)
+
+
+def kimenet_dict(eredmeny: Eredmeny, kitolt: bool = True) -> dict:
     ertekek = {}
     forrasok = {}
     for kod in MEZOK:
@@ -62,6 +69,9 @@ def kimenet_dict(eredmeny: Eredmeny) -> dict:
         ertekek[kod] = _tipusos(kod, e.ertek) if e else None
         if e:
             forrasok[kod] = e.forras_szoveg()
+        if ertekek[kod] is None and kitolt:
+            ertekek[kod] = _alapertek(kod)
+            forrasok[kod] = "HIÁNYZÓ ADAT – alapértelmezett érték, a dokumentumokból nem volt kiolvasható"
     return {
         "formatum": FORMATUM,
         "ceg": eredmeny.ceg,
@@ -74,7 +84,7 @@ def kimenet_dict(eredmeny: Eredmeny) -> dict:
 def ment_json(eredmeny: Eredmeny, cel: Path) -> list[str]:
     adat = kimenet_dict(eredmeny)
     cel.write_text(json.dumps(adat, ensure_ascii=False, indent=2), encoding="utf-8")
-    return formatum_hibak(adat)
+    return formatum_hibak(adat) + [h for h in formatum_hibak(kimenet_dict(eredmeny, kitolt=False)) if h.startswith("Hiányzó")]
 
 
 def ment_csv(eredmeny: Eredmeny, cel: Path) -> None:

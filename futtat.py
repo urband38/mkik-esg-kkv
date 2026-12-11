@@ -36,7 +36,7 @@ def main() -> None:
     kerdoiv_pdf(e, nev, a.ki / f"{a.ceg}_kerdoiv.pdf")
     print(f"Kész: {a.ki}/  · anomáliák: {', '.join(e.anomalia_kodok()) or '—'}")
     for h in hibak:
-        print("  FORMÁTUMHIBA:", h)
+        print("  FIGYELEM:", h)
 
 
 if __name__ == "__main__":
