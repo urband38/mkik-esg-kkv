@@ -18,6 +18,7 @@ class Dokumentum:
     oldalak: list[str] = field(default_factory=list)
     tablak: dict[str, list[list]] = field(default_factory=dict)   # Excel: munkalap -> sorok
     szkennelt: bool = False
+    hiba: str = ""                 # ha a fájl nem olvasható: az ok (a futás ettől nem áll le)
 
 
 def _ocr(kep) -> str:
@@ -86,9 +87,14 @@ def beolvas_mappa(gyoker: Path) -> list[Dokumentum]:
     """Egy cég összes dokumentuma. A tulajdonosi_valaszok.md-t szándékosan kihagyja (szabály)."""
     doks = []
     for ut in sorted(gyoker.rglob("*")):
-        if not ut.is_file() or ut.name.startswith(".") or ut.name == "tulajdonosi_valaszok.md":
-            continue
-        doks.append(beolvas(ut, gyoker))
+        if (not ut.is_file() or ut.name.startswith((".", "~$", "~")) or ut.name == "tulajdonosi_valaszok.md"
+                or "__MACOSX" in ut.parts):
+            continue  # rejtett, Office-zárolófájl (~$…), macOS-ZIP-maradvány, tulajdonosi válaszok
+        try:
+            doks.append(beolvas(ut, gyoker))
+        except Exception as hiba:  # egy sérült fájl ne állítsa le a cég teljes feldolgozását
+            doks.append(Dokumentum(ut=ut, rel=str(ut.relative_to(gyoker)).replace("\\", "/"),
+                                   hiba=f"{type(hiba).__name__}: {hiba}"))
     return doks
 
 

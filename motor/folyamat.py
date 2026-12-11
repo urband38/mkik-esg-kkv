@@ -17,6 +17,10 @@ def feldolgoz(ceg_mappa: Path, ceg_kod: str, valaszok: dict | None = None,
     e = Eredmeny(ceg=ceg_kod)
     for dok in beolvas_mappa(ceg_mappa):
         elotte = len(e.tetelek)
+        if dok.hiba:
+            e.hianyzo_kerdesek.append(f"{dok.rel}: a fájl nem olvasható ({dok.hiba}) – ellenőrizze vagy töltse fel újra")
+            e.dokumentumok.append({"fajl": dok.rel, "tipus": "olvashatatlan", "szkennelt": False, "tetelek": 0})
+            continue
         tipus = kinyer(dok, e)
         e.dokumentumok.append({"fajl": dok.rel, "tipus": tipus, "szkennelt": dok.szkennelt,
                                "tetelek": len(e.tetelek) - elotte})
