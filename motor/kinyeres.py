@@ -100,11 +100,13 @@ def sor_ertek(szoveg: str, cimke: str, egyseg: str) -> tuple[float, str] | None:
     return szam(m.group(1)), sor.strip()
 
 
-_MEROSOR = re.compile(r"(?i)m[eé]r[oő][aá]ll[aá]s|m[eé]r[oő]\S*\s+(?:nyit[oó]|z[aá]r[oó])|(?:nyit[oó]|z[aá]r[oó])\s+[aá]ll[aá]s|Ft\s*/|egys[eé]g[aá]r")
+_MEROSOR = re.compile(r"(?i)m[eé]r[oő][aá]ll[aá]s|m[eé]r[oő]\S*\s+(?:nyit[oó]|z[aá]r[oó])|(?:nyit[oó]|z[aá]r[oó])\s+[aá]ll[aá]s")
 
 
 def mero_nelkul(szoveg: str) -> str:
-    """A szöveg a mérőállás- és egységár-sorok nélkül – a tág címkéjű kereséshez, hogy ne a mérőállást olvassuk ki."""
+    """A szöveg a mérőállás-sorok nélkül – a tág címkéjű kereséshez, hogy ne a mérőállást olvassuk ki.
+    (Az egységáras tételsor maradhat: a sor_ertek a mértékegységet közvetlenül a szám után várja, így a
+    „5,94 Ft/MJ” nem ad hamis egyezést.)"""
     return "\n".join(sor for sor in szoveg.splitlines() if not _MEROSOR.search(sor))
 
 
@@ -211,8 +213,10 @@ def _hosorok(szoveg: str) -> list[tuple[float, str, str]]:
     for sor in mero_nelkul(szoveg).splitlines():
         if not re.search(r"(?i)" + _HO_CIMKE, sor) or re.search(r"(?i)teljes[ií]tm[eé]ny|GJ/h|l[eé]gm", sor):
             continue
-        m = (re.search(r"(?i)[^\d\n]*?(" + SZAM + r")\s*(GJ|MJ|MWh|kWh)\b", sor)
-             or re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(" + SZAM + r")", sor))
+        if re.search(r"(?i)\bFt\b(?!\s*/)|[eé]v\s+eleje|halmozott|kumul|el[oő]z[oő]|tavaly|m[uú]lt\s+[eé]v", sor):
+            continue  # pénzösszeg, halmozott vagy előző időszaki érték
+        m = (re.search(r"(?i)(?<![\d.,])(" + SZAM + r")\s*(GJ|MJ|MWh|kWh)\b", sor)
+             or re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(?<![\d.,])(" + SZAM + r")", sor))
         if not m:
             continue
         szam_s, egys = (m.group(1), m.group(2)) if m.group(1)[0].isdigit() or m.group(1)[0] in "-−" else (m.group(2), m.group(1))
@@ -224,20 +228,24 @@ def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
     meroallasok = {"nyito": meroallas(dok.szoveg, "nyit[oó]"), "zaro": meroallas(dok.szoveg, "z[aá]r[oó]")}
     sorok = _hosorok(dok.szoveg)
-    osszes = [s for s in sorok if re.search(r"(?i)[oö]sszes", s[2])]
-    elszamolt = [s for s in sorok if re.search(r"(?i)elsz[aá]molt", s[2]) and not re.search(r"(?i)ebb[oő]l", s[2])]
-    if osszes:
-        valasztott = [osszes[0]]
-    elif elszamolt:
+    sorok = [x for x in sorok if not re.search(r"(?i)h[oő]d[ií]j", x[2])] or []  # díjsor csak tartalék
+    elszamolt = [x for x in sorok if re.search(r"(?i)elsz[aá]molt", x[2]) and not re.search(r"(?i)ebb[oő]l", x[2])]
+    osszes = [x for x in sorok if re.search(r"(?i)[oö]sszes", x[2])]
+    reszek = list({x[2]: x for x in sorok if re.search(r"(?i)f[uű]t[eé]s|hmv|melegv[ií]z", x[2])
+                   and not re.search(r"(?i)ebb[oő]l", x[2])}.values())  # ugyanaz a sor kétszer (pl. 2 oldal) nem duplázódik
+    if elszamolt:
         valasztott = [elszamolt[0]]
-    else:
-        reszek = [s for s in sorok if not re.search(r"(?i)h[oő]d[ií]j", s[2])] or sorok
-        # ha egy sor a többi összege (pl. „ebből fűtés / ebből HMV” bontás mellett), csak az számít
-        teljes = [s for s in reszek if len(reszek) > 2 and abs(s[0] - (sum(x[0] for x in reszek) - s[0])) < 1e-6]
+    elif osszes:
+        valasztott = [osszes[0]]
+    elif len(reszek) >= 2:
+        reszosszeg = sum(x[0] for x in reszek)
+        teljes = [x for x in sorok if x not in reszek and abs(x[0] - reszosszeg) <= 1e-6 * max(1.0, reszosszeg)]
         valasztott = teljes[:1] or reszek
+    else:
+        valasztott = sorok[:1]
     if not valasztott:  # tartalék: a díjtétel sorában álló GJ-mennyiség (pl. „Hődíj 45,5 GJ 7 000 Ft/GJ”)
         for sor in dok.szoveg.splitlines():
-            m = re.search(r"(" + SZAM + r")\s*GJ\b(?!\s*/)", sor)
+            m = re.search(r"(?<![\d.,])(" + SZAM + r")\s*GJ\b(?!\s*/)", sor)
             if m and re.search(r"(?i)h[oő]", sor) and not re.search(r"(?i)m[eé]r[oő]|[aá]ll[aá]s|GJ/h", sor):
                 valasztott = [(szam(m.group(1)) * 277.78, "GJ", sor.strip())]
                 break
@@ -271,8 +279,9 @@ def lpg(dok: Dokumentum, e: Eredmeny) -> None:
         m = (re.search(r"(" + SZAM + r")\s*(db)\b", sor) or re.search(r"(" + SZAM + r")\s*(kg|l|liter)\b", sor))
         if not m or not re.search(r"(?i)pb|lpg|g[aá]z|palack|propan", sor):
             continue
-        if re.search(r"(?i)bet[eé]t|kisz[aá]ll[ií]t|b[eé]rleti|szervizd[ií]j|fuvar", sor):
-            continue  # palack betétdíja, kiszállítás: nem gázmennyiség
+        if (re.search(r"(?i)bet[eé]td[ií]j|kisz[aá]ll[ií]t[aá]si\s+d[ií]j|fuvard[ií]j|b[eé]rleti\s+d[ií]j|szervizd[ií]j", sor)
+                and not re.search(r"(?i)n[eé]lk[uü]l", sor)):
+            continue  # a tétel maga a palack betétdíja / kiszállítás díja: nem gázmennyiség
         menny, egys = szam(m.group(1)), m.group(2)
         if egys == "db":
             kg_per = re.search(r"(\d+(?:,\d+)?)\s*kg", sor)
