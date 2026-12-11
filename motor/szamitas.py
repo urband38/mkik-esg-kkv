@@ -49,6 +49,20 @@ def helyesbites(e: Eredmeny) -> None:
                     t.meta["kihagy_ok"] = "helyesbítve"
 
 
+def _meroallas_arany(*szomszedok: Tetel) -> float:
+    """Elszámolt mennyiség / mérőállás-különbség a szomszédos számlákon (kWh-mérőnél 1, gáznál kWh/m³)."""
+    aranyok = []
+    for t in szomszedok:
+        ny, z = t.meta.get("nyito"), t.meta.get("zaro")
+        menny = t.meta.get("nyers_mennyiseg", t.mennyiseg)
+        if ny is not None and z is not None and z > ny and menny:
+            aranyok.append(menny / (z - ny))
+    if not aranyok:
+        return 1.0
+    atlag = sum(aranyok) / len(aranyok)
+    return 1.0 if abs(atlag - 1.0) < 0.01 else atlag
+
+
 def hianyzo_honapok(e: Eredmeny) -> None:
     """Havi számlázásnál a kimaradt hónap a szomszédos számlák mérőállásaiból pótolható."""
     for tipus in ["villamos_halozat", "foldgaz", "tavho", "viz"]:
@@ -63,10 +77,13 @@ def hianyzo_honapok(e: Eredmeny) -> None:
             zaro, nyito = elozo.meta.get("zaro"), kov.meta.get("nyito")
             fajlok = f"{elozo.forras.fajl} → {kov.forras.fajl}"
             if zaro is not None and nyito is not None and nyito >= zaro:
-                potlas = nyito - zaro
+                # A mérőállás egysége eltérhet az elszámolt mennyiségétől (gáz: m³ ↔ kWh). A szomszédos
+                # számlák saját arányával (elszámolt mennyiség / mérőállás-különbség) váltjuk át.
+                potlas = (nyito - zaro) * _meroallas_arany(elozo, kov)
                 e.tetelek.append(Tetel(tipus, potlas, elozo.egyseg, (vege.replace(day=vege.day)).isoformat(),
                                        kezd.isoformat(),
-                                       Forras(kov.forras.fajl, f"Pótolva mérőállásból: nyitó {nyito:g} − előző záró {zaro:g}",
+                                       Forras(kov.forras.fajl, f"Pótolva mérőállásból: (nyitó {nyito:g} − előző záró {zaro:g})"
+                                              + (f" × {_meroallas_arany(elozo, kov):.4f} (szomszédos számlák aránya, ELLENŐRIZENDŐ)" if _meroallas_arany(elozo, kov) != 1.0 else ""),
                                               fajlok), {"potolt": True}))
                 e.anomalia("HIANYZO_SZAMLA", f"{tipus}: hiányzik a {vege} és {kezd} közötti számla; a mennyiség "
                            f"({potlas:g}) a szomszédos számlák mérőállásaiból pótolva.", kov.forras.fajl)
