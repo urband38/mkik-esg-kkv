@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      # Nyelvi modell: alapból kikapcsolva (minden számítás determinisztikus, helyben fut).
+      # Helyi modellhez: docker compose --profile llm up, és LLM_URL=http://ollama:11434/v1
+      LLM_URL: ${LLM_URL:-}
+      LLM_MODELL: ${LLM_MODELL:-qwen2.5:7b-instruct}
+      LLM_KULCS: ${LLM_KULCS:-}
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    volumes:
+      - ollama:/root/.ollama
+volumes:
+  ollama:
