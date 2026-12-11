@@ -6,12 +6,14 @@ Közbenső értéket nem kerekítünk.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
 from .kinyeres import EV, ekezet_nelkul, oszlop
 from .modell import Eredmeny, Ertek, Forras, Tetel
+from .olvaso import hu_szam
 
 ENERGIA_MEZO = {"villamos_halozat": "E01", "napelem_sajat": "E02", "foldgaz": "E03", "tavho": "E04",
                 "gazolaj": "E05", "benzin": "E06", "lpg_l": "E07", "lpg_kg": "E07"}
@@ -196,11 +198,27 @@ def _datum(v) -> date | None:
         return v.date()
     if isinstance(v, date):
         return v
-    s = str(v).strip().replace(".", "-").rstrip("-")
-    try:
-        return date.fromisoformat(s[:10])
-    except ValueError:
-        return None
+    s = str(v).strip()
+    for minta, sorrend in [(r"(\d{4})[.\-/]\s?(\d{1,2})[.\-/]\s?(\d{1,2})", "ymd"),
+                           (r"(\d{1,2})[.\-/]\s?(\d{1,2})[.\-/]\s?(\d{4})", "dmy")]:
+        m = re.match(minta, s)
+        if m:
+            a, b, c = (int(x) for x in m.groups())
+            try:
+                return date(a, b, c) if sorrend == "ymd" else date(c, b, a)
+            except ValueError:
+                return None
+    return None
+
+
+def _szam(v, alap: float = 0.0) -> float:
+    """Excel-cella számként: 400000, '400 000', '400 000 Ft', '40 óra', '38,5' – üresnél az alapérték."""
+    if v is None or v == "":
+        return alap
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = re.search(r"-?\d[\d  .]*(?:,\d+)?", str(v))
+    return hu_szam(m.group(0).strip()) if m else alap
 
 
 def munkaero(e: Eredmeny) -> None:
@@ -216,7 +234,7 @@ def munkaero(e: Eredmeny) -> None:
         ev_eleje, ev_vege = date(EV, 1, 1), date(EV, 12, 31)
         for r in sorok:
             be, ki = _datum(r[i["be"]]), _datum(r[i["ki"]])
-            if be and be <= ev_eleje and (ki is None or ki >= ev_eleje):
+            if (be is None or be <= ev_eleje) and (ki is None or ki >= ev_eleje):
                 nyito.append(r)
             if (be is None or be <= ev_vege) and (ki is None or ki > ev_vege):
                 zaro.append(r)
@@ -233,7 +251,7 @@ def munkaero(e: Eredmeny) -> None:
         _ertek(e, "M05", sum(1 for r in zaro if "hatarozatlan" in szerz(r)), "év végi állomány – határozatlan idejű", f)
         _ertek(e, "M06", sum(1 for r in zaro if "hatarozott" in szerz(r) and "hatarozatlan" not in szerz(r)),
                "év végi állomány – határozott idejű", f)
-        ora = lambda r: float(r[i["ora"]] or 40)
+        ora = lambda r: (_szam(r[i["ora"]], 40.0) or 40.0) if i["ora"] is not None else 40.0
         _ertek(e, "M07", sum(1 for r in zaro if ora(r) >= 40), "év végi állomány – heti 40 óra", f)
         _ertek(e, "M08", sum(1 for r in zaro if ora(r) < 40), "év végi állomány – heti 40 óra alatt", f)
         _ertek(e, "M09", kilepok, "2025-ben kilépők", f)
@@ -241,7 +259,7 @@ def munkaero(e: Eredmeny) -> None:
         _ertek(e, "M10", kilepok / atlag * 100 if atlag else 0.0,
                f"kilépők / ((nyitó {len(nyito)} + záró {len(zaro)}) / 2) × 100", f)
 
-        ber = lambda r: float(r[i["ber"]])
+        ber = lambda r: _szam(r[i["ber"]])
         alatta = [r for r in zaro if ber(r) < MINIMALBER * ora(r) / 40]
         if alatta:
             e.anomalia("MINIMALBER_ALATT", f"{len(alatta)} munkavállaló alapbére a minimálbér (290 800 Ft × heti óra/40) "
@@ -256,14 +274,14 @@ def munkaero(e: Eredmeny) -> None:
             igen = sum(1 for r in zaro if ekezet_nelkul(str(r[i["koll"]])).startswith("igen"))
             _ertek(e, "J03", igen / len(zaro) * 100 if zaro else 0.0, "kollektív szerződés hatálya alá tartozók / M01 × 100", f)
         if i["kepz"] is not None:
-            kepz = lambda lst: sum(float(r[i["kepz"]] or 0) for r in lst) / len(lst) if lst else 0.0
+            kepz = lambda lst: sum(_szam(r[i["kepz"]]) for r in lst) / len(lst) if lst else 0.0
             _ertek(e, "J04", kepz(ferfi), "Σ képzési óra / fő – férfiak (év végi állomány)", f)
             _ertek(e, "J05", kepz(no), "Σ képzési óra / fő – nők (év végi állomány)", f)
             _ertek(e, "J06", kepz(zaro), "Σ képzési óra / fő – összesen (év végi állomány)", f)
 
     orak = _tetelek(e, "ledolgozott_ora")
     if orak:
-        _ertek(e, "S03", int(round(sum(t.mennyiseg for t in orak))), "Σ havi ledolgozott órák", [t.forras for t in orak])
+        _ertek(e, "S03", sum(t.mennyiseg for t in orak), "Σ havi ledolgozott órák", [t.forras for t in orak])
     bej = _tetelek(e, "baleset_bejegyzes")
     if bej or orak:
         balesetek = [t for t in bej if t.mennyiseg >= 1 or t.meta.get("halalos")]
@@ -283,8 +301,8 @@ def cegadatok(e: Eredmeny) -> float | None:
     d = t.meta
     telep = d.get("telephelyek") or []
     if telep:
-        _ertek(e, "T01", int(sum(x.get("osszterulet_m2", 0) for x in telep)), "Σ telephely összterülete", [t.forras])
-        _ertek(e, "T02", int(sum(x.get("burkolt_beepitett_terulet_m2", 0) for x in telep)),
+        _ertek(e, "T01", sum(_szam(x.get("osszterulet_m2")) for x in telep), "Σ telephely összterülete", [t.forras])
+        _ertek(e, "T02", sum(_szam(x.get("burkolt_beepitett_terulet_m2")) for x in telep),
                "Σ beépített/burkolt terület", [t.forras])
     return d.get("netto_arbevetel_mft")
 

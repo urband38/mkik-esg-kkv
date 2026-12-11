@@ -328,6 +328,8 @@ def uzemanyag(dok: Dokumentum, e: Eredmeny) -> None:
         if not m:
             continue
         _datum, _kut, rendszam, termek, menny, egys = m.groups()
+        if not _datum.startswith(str(EV)):
+            continue  # a kivonatban szereplő, nem tárgyévi tranzakció
         tipus = termek_tipus(termek)
         if tipus is None:
             nem_uzemanyag.append(termek.strip())
@@ -341,6 +343,16 @@ def uzemanyag(dok: Dokumentum, e: Eredmeny) -> None:
 
 
 # ---------------- Excel-nyilvántartások ----------------
+
+def _ev_kivul(v) -> bool:
+    """Igaz, ha a cella egyértelműen nem tárgyévi dátum (2025-ös vagy nem értelmezhető dátum nem esik ki)."""
+    if v is None or v == "":
+        return False
+    if hasattr(v, "year"):
+        return v.year != EV
+    m = re.search(r"\b(20\d\d)\b", str(v))
+    return bool(m) and int(m.group(1)) != EV
+
 
 def _fejlec_sorok(dok: Dokumentum, kulcsszo: str):
     """Visszaadja (munkalap, fejléc, adatsorok) hármasokat, ahol a fejlécben szerepel a kulcsszó."""
@@ -362,8 +374,23 @@ def oszlop(fejlec: list[str], *kulcsok: str) -> int | None:
 
 
 def napelem(dok: Dokumentum, e: Eredmeny) -> None:
-    for lap, fej, adat in _fejlec_sorok(dok, "helyben"):
-        i = oszlop(fej, "helyben")
+    for kulcs in ("helyben", "sajat felhaszn", "onfogyaszt"):
+        if any(True for _ in _fejlec_sorok(dok, kulcs)):
+            break
+    else:  # nincs helyben felhasznált oszlop: termelés − betáplálás
+        for lap, fej, adat in _fejlec_sorok(dok, "betaplal"):
+            i_t, i_b = oszlop(fej, "termel"), oszlop(fej, "betaplal")
+            if i_t is None:
+                return
+            for r in adat:
+                if isinstance(r[i_t], (int, float)) and isinstance(r[i_b], (int, float)) \
+                        and "ossz" not in ekezet_nelkul(str(r[0])):
+                    e.tetelek.append(Tetel("napelem_sajat", float(r[i_t]) - float(r[i_b]), "kWh", None, None,
+                                           Forras(dok.rel, f"{lap} – {r[0]} – termelés − betáplálás", f"{r[i_t]} − {r[i_b]}")))
+            return
+        return
+    for lap, fej, adat in _fejlec_sorok(dok, kulcs):
+        i = oszlop(fej, kulcs)
         for r in adat:
             if isinstance(r[i], (int, float)) and "ossz" not in ekezet_nelkul(str(r[0])):
                 e.tetelek.append(Tetel("napelem_sajat", float(r[i]), "kWh", None, None,
@@ -376,10 +403,14 @@ def hulladek(dok: Dokumentum, e: Eredmeny) -> None:
         i_kod, i_menny, i_egys = oszlop(fej, "hulladekkod", "hak", "kod"), oszlop(fej, "mennyiseg"), oszlop(fej, "mertekegyseg", "egyseg")
         i_kez, i_vesz = oszlop(fej, "kezelesi kod"), oszlop(fej, "veszelyes")
         egysegek = set()
+        i_datum = oszlop(fej, "datum", "atadas", "kelt")
         for r in adat:
-            if r[i_menny] is None:
+            if r[i_menny] is None or ekezet_nelkul(str(r[0])).startswith(("ossz", "mindossz")):
+                continue
+            if i_datum is not None and _ev_kivul(r[i_datum]):
                 continue
             egys = str(r[i_egys]).strip().lower() if i_egys is not None else "t"
+            egys = "kg" if egys.startswith(("kg", "kilo")) else ("t" if egys.startswith(("t", "tonna")) else egys)
             egysegek.add(egys)
             menny = float(r[i_menny]) if isinstance(r[i_menny], (int, float)) else szam(str(r[i_menny]))
             tonna = menny / 1000 if egys == "kg" else menny
@@ -410,7 +441,10 @@ def hr(dok: Dokumentum, e: Eredmeny) -> None:
 def baleset(dok: Dokumentum, e: Eredmeny) -> None:
     for lap, fej, adat in _fejlec_sorok(dok, "munkakeptelenseg"):
         i_nap, i_hal = oszlop(fej, "munkakeptelenseg"), oszlop(fej, "halalos")
+        i_datum = oszlop(fej, "datum", "idopont")
         for r in adat:
+            if i_datum is not None and _ev_kivul(r[i_datum]):
+                continue
             nap = r[i_nap]
             try:
                 nap = float(nap)

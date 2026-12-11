@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .mezok import MEZOK
@@ -19,8 +20,8 @@ def _tipusos(kod: str, ertek):
         if isinstance(ertek, str):
             return ertek.strip().lower() in {"igen", "true", "1", "i", "yes"}
         return bool(ertek)
-    if m.tipus == "egesz":
-        return int(round(float(ertek)))
+    if m.tipus == "egesz":  # fél felfelé (modszertan.md), nem banki kerekítés: 2,5 → 3
+        return int(Decimal(repr(float(ertek))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
     v = float(ertek)
     if math.isnan(v) or math.isinf(v):
         return None
