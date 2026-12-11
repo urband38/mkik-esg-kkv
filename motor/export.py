@@ -13,7 +13,7 @@ FORMATUM = "MKIK-ESG-2026"
 
 def _tipusos(kod: str, ertek):
     m = MEZOK[kod]
-    if ertek is None:
+    if ertek is None or (isinstance(ertek, float) and math.isnan(ertek)):
         return None
     if m.tipus == "logikai":
         if isinstance(ertek, str):

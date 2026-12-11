@@ -13,9 +13,8 @@ import streamlit as st
 from motor import llm
 from motor.anomaliak import LEIRASOK
 from motor.export import formatum_hibak, kimenet_dict, ment_csv
-from motor.folyamat import feldolgoz
+from motor.folyamat import feldolgoz, nyitott_kerdesek
 from motor.jelentes import FIGYELMEZTETES, kerdoiv_pdf, kerdoiv_xlsx, pdf_jelentes
-from motor.kerdesek import KERDESEK
 from motor.mezok import MEZOK
 from motor.modell import Ertek
 
@@ -60,32 +59,38 @@ if feltoltott:
         elemek = [p for p in mappa.iterdir() if not p.name.startswith(("__MACOSX", "."))]
         if len(elemek) == 1 and elemek[0].is_dir():
             mappa = elemek[0]
-        st.session_state.update(feltoltes_kulcs=kulcs, mappa=str(mappa), eredmeny=None)
+        st.session_state.update(feltoltes_kulcs=kulcs, mappa=str(mappa), eredmeny=None, alap=None, valaszok={})
 
 if "mappa" not in st.session_state:
     st.info("Kezdje a dokumentumok feltöltésével.")
     st.stop()
 
-# ---------------- 2. Hiánypótló kérdések ----------------
-st.header("2. Néhány kérdés, amit a dokumentumokból nem lehet kiolvasni")
-st.caption("Egyszerű kérdések – ha valamit nem tud, hagyja üresen, a jelentésben hiányzó adatként jelenik meg.")
-valaszok = st.session_state.setdefault("valaszok", {})
-with st.form("kerdesek"):
-    oszlopok = st.columns(2)
-    for i, k in enumerate(KERDESEK):
-        with oszlopok[i % 2]:
-            if k.tipus == "logikai":
-                v = st.radio(k.szoveg, ["—", "igen", "nem"], horizontal=True, key=f"q_{k.kulcs}",
-                             help=k.segitseg or None)
-                valaszok[k.kulcs] = None if v == "—" else v
-            else:
-                valaszok[k.kulcs] = st.text_input(k.szoveg, key=f"q_{k.kulcs}", help=k.segitseg or None)
-    inditas = st.form_submit_button("▶ Jelentés elkészítése", type="primary", use_container_width=True)
+# ---------------- 2. Feldolgozás és hiánypótló kérdések ----------------
+if st.session_state.get("alap") is None:
+    with st.spinner("Dokumentumok olvasása (szkennelt oldalaknál OCR), kinyerés és számítás…"):
+        st.session_state.alap = feldolgoz(Path(st.session_state.mappa), ceg_kod, {})
+        st.session_state.eredmeny = st.session_state.alap
 
-if inditas:
-    with st.spinner("Dokumentumok olvasása és számítás…"):
-        st.session_state.eredmeny = feldolgoz(Path(st.session_state.mappa), ceg_kod, valaszok)
-        st.session_state.javitasok = {}
+alap = st.session_state.alap
+nyitott = nyitott_kerdesek(alap)
+st.header("2. Néhány kérdés, amit a dokumentumokból nem lehet kiolvasni")
+st.caption(f"A dokumentumokból {sum(1 for k in MEZOK if k in alap.ertekek)} / 54 mutatót olvastunk ki vagy számoltunk. "
+           "A maradékhoz egyszerű kérdések – ha valamit nem tud, hagyja üresen.")
+valaszok = st.session_state.setdefault("valaszok", {})
+if nyitott:
+    with st.form("kerdesek"):
+        oszlopok = st.columns(2)
+        for i, k in enumerate(nyitott):
+            with oszlopok[i % 2]:
+                if k.tipus == "logikai":
+                    v = st.radio(k.szoveg, ["—", "igen", "nem"], horizontal=True, key=f"q_{k.kulcs}", help=k.segitseg or None)
+                    valaszok[k.kulcs] = None if v == "—" else v
+                else:
+                    valaszok[k.kulcs] = st.text_input(k.szoveg, key=f"q_{k.kulcs}", help=k.segitseg or None)
+        if st.form_submit_button("▶ Válaszok rögzítése és jelentés frissítése", type="primary", width="stretch"):
+            st.session_state.eredmeny = feldolgoz(Path(st.session_state.mappa), ceg_kod, valaszok)
+else:
+    st.success("Minden adat megvan a dokumentumokból.")
 
 e = st.session_state.get("eredmeny")
 if not e:
@@ -103,16 +108,19 @@ for kod, m in MEZOK.items():
                   "Állapot": allapot, "Forrás és képlet": ert.forras_szoveg() if ert else ""})
 df = pd.DataFrame(sorok)
 szerk = st.data_editor(df, disabled=["Kód", "Mutató", "Egység", "Állapot", "Forrás és képlet"],
-                       hide_index=True, use_container_width=True, height=520, key="szerkeszto")
+                       hide_index=True, width="stretch", height=520, key="szerkeszto")
 for _, s in szerk.iterrows():
     eredeti = df.loc[df["Kód"] == s["Kód"], "Érték"].iloc[0]
-    if s["Érték"] != eredeti and s["Érték"] not in (None, ""):
+    uj = s["Érték"]
+    if pd.isna(uj) or uj in ("", None) or (not pd.isna(eredeti) and str(uj) == str(eredeti)):
+        continue
+    if True:
         e.ertekek[s["Kód"]] = Ertek(s["Kód"], s["Érték"], "Kézi javítás a felületen", kezi=True)
 
 st.subheader("Felismert buktatók")
 if e.anomaliak:
     st.dataframe(pd.DataFrame([{"Kód": a.kod, "Mit jelent": a.leiras or LEIRASOK.get(a.kod, ""), "Dokumentum": a.fajl}
-                               for a in e.anomaliak]), hide_index=True, use_container_width=True)
+                               for a in e.anomaliak]), hide_index=True, width="stretch")
 else:
     st.write("Nem találtunk eltérést.")
 if e.hianyzo_kerdesek:
