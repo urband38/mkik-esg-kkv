@@ -84,16 +84,18 @@ def hianyzo_honapok(e: Eredmeny) -> None:
 
 
 def kiugro(e: Eredmeny) -> None:
-    import statistics
-    for tipus in ["villamos_halozat", "foldgaz", "viz", "tavho"]:
-        lista = [t for t in _tetelek(e, tipus) if t.idoszak_tol and not t.meta.get("potolt")]
+    """Havi idősorban a szomszédos hónapok átlagától erősen (−35% / +50%) eltérő érték gyanús."""
+    for tipus in ["villamos_halozat", "napelem_sajat", "viz"]:  # a fűtés szezonális, ott nem vizsgáljuk
+        lista = [t for t in _tetelek(e, tipus) if not t.meta.get("potolt")]
+        if any(t.idoszak_tol for t in lista):
+            lista.sort(key=lambda t: t.idoszak_tol or "")
         if len(lista) < 6:
             continue
-        med = statistics.median(t.mennyiseg for t in lista)
-        for t in lista:
-            if med > 0 and (t.mennyiseg > 2.5 * med or t.mennyiseg < med / 2.5) and tipus != "foldgaz":
-                e.anomalia("KIUGRO_ERTEK", f"{tipus}: {t.mennyiseg:g} {t.egyseg} a {t.idoszak_tol} időszakban "
-                           f"(havi medián {med:g}) – ellenőrizze.", t.forras.fajl)
+        for a, t, b in zip(lista, lista[1:], lista[2:]):
+            szomszed = (a.mennyiseg + b.mennyiseg) / 2
+            if szomszed > 0 and (t.mennyiseg < 0.65 * szomszed or t.mennyiseg > 1.5 * szomszed):
+                e.anomalia("KIUGRO_ERTEK", f"{tipus}: {t.mennyiseg:g} {t.egyseg} ({t.forras.hely}) erősen eltér a "
+                           f"szomszédos hónapok átlagától ({szomszed:g}) – ellenőrizze.", t.forras.fajl)
 
 
 def flotta_valtozas(e: Eredmeny) -> None:
