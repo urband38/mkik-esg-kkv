@@ -3,22 +3,22 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ESG-jelent&#xe9;s kisv&#xe1;llalkoz&#xe1;soknak &#x2013; protot&#xed;pus &#xb7; Smart Software</title>
+<title>ESG-jelent&#xe9;s kisv&#xe1;llalkoz&#xe1;soknak &#x2013; protot&#xed;pus &#xb7; Green Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@300;400;500;700&display=swap&subset=latin-ext" rel="stylesheet">
 <style>
-/* Smart Software arculat 1.0: &#xe9;jk&#xe9;k gerinc (#060A1C), panel (#0B1230), m&#xe9;lyk&#xe9;k jel (#2F4BD8),
-   periwinkle jel s&#xf6;t&#xe9;ten (#8FA8FF), ci&#xe1;n csak st&#xe1;tusz (#7FE3FF). JetBrains Mono c&#xed;mek, IBM Plex Sans sz&#xf6;veg. */
-:root{--bg:#060A1C;--panel:#0B1230;--panel2:#111A40;--ink:#E8ECFF;--mute:#A3ABCC;--soft:#C5CCEA;--line:rgba(143,168,255,.18);
- --acc:#8FA8FF;--deep:#2F4BD8;--cyan:#7FE3FF;--ok:#19B27F;--warn:#F2C14E;--bad:#F29BAE;
+/* Green Intelligence arculat 1.0: m&#xe9;ly smaragd gerinc (#04140F), panel (#0A2219), smaragd jel (#0E9F6E),
+   menta jel s&#xf6;t&#xe9;ten (#5EE6A8), lime csak kiemel&#x151;/st&#xe1;tusz (#C6F432). JetBrains Mono c&#xed;mek, IBM Plex Sans sz&#xf6;veg. */
+:root{--bg:#04140F;--panel:#0A2219;--panel2:#0F2E22;--ink:#E6F5EC;--mute:#9DB8AA;--soft:#BFD6C9;--line:rgba(94,230,168,.18);
+ --acc:#5EE6A8;--deep:#0E9F6E;--cyan:#C6F432;--ok:#C6F432;--warn:#F2C14E;--bad:#F29BAE;
  --mono:'JetBrains Mono',ui-monospace,monospace;--sans:'IBM Plex Sans',system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.55 var(--sans)}
-body{background-image:radial-gradient(circle at 85% -10%,rgba(47,75,216,.35),transparent 50%),linear-gradient(rgba(143,168,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(143,168,255,.05) 1px,transparent 1px);background-size:100% 100%,32px 32px,32px 32px;background-attachment:fixed}
+body{background-image:radial-gradient(circle at 85% -10%,rgba(14,159,110,.35),transparent 50%),linear-gradient(rgba(94,230,168,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(94,230,168,.05) 1px,transparent 1px);background-size:100% 100%,32px 32px,32px 32px;background-attachment:fixed}
 h1,h2,h3{font-family:var(--mono);font-weight:500;letter-spacing:-.04em;line-height:1.1;margin:0}
 code,.mono{font-family:var(--mono)}
 .app{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
-aside{border-right:1px solid var(--line);background:rgba(6,10,28,.85);padding:22px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:22px}
+aside{border-right:1px solid var(--line);background:rgba(4,20,15,.85);padding:22px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:22px}
 .logo{font:700 19px var(--mono);letter-spacing:-.02em;color:var(--ink)}.logo b{color:var(--acc);font-weight:700}
 .sub{font:12px var(--mono);color:var(--mute);margin-top:4px}
 nav a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:6px;color:var(--mute);text-decoration:none;font:13px var(--mono);cursor:pointer}
@@ -30,7 +30,7 @@ main{padding:30px clamp(18px,4vw,48px) 60px;max-width:1240px}
 .sh{font:13px var(--mono);color:var(--mute)}.sh b{color:var(--acc);font-weight:500}
 .ph h1{font-size:clamp(26px,3.2vw,40px);margin-top:8px}.ph h1 span{font-weight:300;color:var(--acc)}
 .ph p{color:var(--soft);font-weight:300;font-size:17px;max-width:62ch;margin:10px 0 0}
-.card{background:rgba(11,18,48,.85);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card{background:rgba(10,34,25,.85);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .fh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font:12px var(--mono);padding:9px 14px;border-bottom:1px solid var(--line);background:var(--panel2);color:var(--mute)}
 .fh em{font-style:normal;color:var(--acc)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;margin-top:24px}
@@ -40,16 +40,16 @@ main{padding:30px clamp(18px,4vw,48px) 60px;max-width:1240px}
 .st{position:relative;padding:0 10px;text-align:center}.st .d{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;margin:0 auto 8px;border:1px solid var(--line);font:500 13px var(--mono);color:var(--mute);background:var(--panel)}
 .st.ok .d{background:var(--deep);border-color:var(--deep);color:#fff}.st b{display:block;font:500 13px var(--mono)}.st small{color:var(--mute);font-size:12.5px}
 .st:not(:last-child)::after{content:"";position:absolute;top:17px;left:calc(50% + 22px);right:calc(-50% + 22px);height:1px;background:var(--line)}
-.btn{font:500 13px var(--mono);background:var(--deep);color:#fff;border:0;border-radius:6px;padding:11px 18px;min-height:42px;cursor:pointer}.btn:hover{background:#3d5bf0}
+.btn{font:500 13px var(--mono);background:var(--deep);color:#fff;border:0;border-radius:6px;padding:11px 18px;min-height:42px;cursor:pointer}.btn:hover{background:#12b37d}
 .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:22px}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px 14px;border-bottom:1px solid var(--line);vertical-align:top}th{font:500 11.5px var(--mono);color:var(--mute);background:var(--panel2);position:sticky;top:0}
 td.f{font:12.5px var(--mono);color:var(--soft);overflow-wrap:anywhere}td.r{text-align:right;font-family:var(--mono)}
 .scroll{max-height:520px;overflow:auto}
 .pill{display:inline-flex;align-items:center;gap:6px;font:11.5px var(--mono);padding:2px 9px;border-radius:99px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
-.pill.ok{color:var(--ok);border-color:rgba(25,178,127,.4)}.pill.ok::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
-.pill.w{color:var(--warn);border-color:rgba(242,193,78,.4)}.pill.ocr{color:var(--cyan);border-color:rgba(127,227,255,.35)}
-.drop{border:1px dashed rgba(143,168,255,.45);border-radius:12px;padding:30px;text-align:center;background:rgba(47,75,216,.07);margin-top:22px}
+.pill.ok{color:var(--acc);border-color:rgba(94,230,168,.35)}.pill.ok::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.pill.w{color:var(--warn);border-color:rgba(242,193,78,.4)}.pill.ocr{color:var(--acc);border-color:rgba(94,230,168,.35)}
+.drop{border:1px dashed rgba(94,230,168,.45);border-radius:12px;padding:30px;text-align:center;background:rgba(14,159,110,.07);margin-top:22px}
 .drop .p{font:13.5px var(--mono);color:var(--mute)}.drop .p .u{color:var(--cyan)}
 .drop b{display:block;font:500 18px var(--sans);margin:10px 0 4px}
 .q{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:14px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
@@ -71,7 +71,7 @@ pre{background:var(--bg);color:var(--soft);margin:0;padding:16px;font:12.5px/1.6
 <body>
 <div class="app">
 <aside>
- <div><div class="logo"><b>{</b>smart<b>.</b>software<b>}</b></div><div class="sub">esg-jelent&#xe9;s &#xb7; kkv &#xb7; v1.0</div></div>
+ <div><div class="logo"><b>{</b>green<b>.</b>intelligence<b>}</b></div><div class="sub">esg-jelent&#xe9;s &#xb7; kkv &#xb7; v1.0</div></div>
  <nav id="nav">
   <a data-v="attekintes" class="on">&#xe1;ttekint&#xe9;s</a>
   <a data-v="dokumentumok">dokumentumok<span class="n" id="n-dok"></span></a>
@@ -127,7 +127,7 @@ pre{background:var(--bg);color:var(--soft);margin:0;padding:16px;font:12.5px/1.6
  <div class="term"><span class="u">&#x276f;</span> python futtat.py &lt;c&#xe9;g_mappa&gt; 04 --valaszok valaszok.json --ki kimenetek/<br><span class="u">&#x2713;</span> 54/54 mez&#x151; &#xb7; form&#xe1;tum rendben &#xb7; anom&#xe1;li&#xe1;k: <span id="an-kod"></span></div></div>
 </section>
 
-<div class="disc">protot&#xed;pus &#xb7; Smart Software arculat 1.0 &#xb7; a 01-es mintac&#xe9;g val&#xf3;di kimenet&#xe9;vel &#xb7; a gombok csak navig&#xe1;lnak</div>
+<div class="disc">protot&#xed;pus &#xb7; Green Intelligence arculat 1.0 &#xb7; a 01-es mintac&#xe9;g val&#xf3;di kimenet&#xe9;vel &#xb7; a gombok csak navig&#xe1;lnak</div>
 </main>
 </div>
 <script>
