@@ -61,6 +61,7 @@ class Eredmeny:
     anomaliak: list[Anomalia] = field(default_factory=list)
     tetelek: list[Tetel] = field(default_factory=list)
     hianyzo_kerdesek: list[str] = field(default_factory=list)
+    dokumentumok: list[dict] = field(default_factory=list)   # leltár: fájl, felismert típus, OCR, kiolvasott tételek
 
     def anomalia(self, kod: str, leiras: str, fajl: str = "", mezok: list[str] | None = None) -> None:
         if not any(a.kod == kod and a.fajl == fajl for a in self.anomaliak):

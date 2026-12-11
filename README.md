@@ -1,4 +1,4 @@
-# ESG-jelentés kisvállalkozásoknak (MKIK AI hackathon 2026)
+# {green.intelligence} – ESG-jelentés kisvállalkozásoknak (MKIK AI hackathon 2026)
 
 Magyar nyelvű webes eszköz, amely egy kisvállalkozás számláiból és nyilvántartásaiból félautomatikusan
 elkészíti a **VSME alapmodul szerinti jelentést**, a **kitöltött beszállítói ESG-kérdőívet** és az

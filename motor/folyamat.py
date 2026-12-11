@@ -16,7 +16,10 @@ def feldolgoz(ceg_mappa: Path, ceg_kod: str, valaszok: dict | None = None,
               tenyezok_ut: Path | None = None) -> Eredmeny:
     e = Eredmeny(ceg=ceg_kod)
     for dok in beolvas_mappa(ceg_mappa):
-        kinyer(dok, e)
+        elotte = len(e.tetelek)
+        tipus = kinyer(dok, e)
+        e.dokumentumok.append({"fajl": dok.rel, "tipus": tipus, "szkennelt": dok.szkennelt,
+                               "tetelek": len(e.tetelek) - elotte})
 
     sz.helyesbites(e)
     sz.hianyzo_honapok(e)
