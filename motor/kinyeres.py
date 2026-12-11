@@ -102,7 +102,8 @@ def sor_ertek(szoveg: str, cimke: str, egyseg: str) -> tuple[float, str] | None:
 
 # előző/halmozott időszaki összehasonlító sor („Előző év azonos időszakának fogyasztása”, „Év eleje óta halmozott”);
 # az „előző leolvasás óta” NEM ilyen – az a tárgyidőszak fogyasztása.
-_ELOZO = r"el[oő]z[oő]\s+(?:[eé]v|[eé]vi|id[oő]szak\S*|h[oó]nap\S*|sz[aá]ml\S*)|tavaly|m[uú]lt\s+[eé]v|halmozott|kumul|[eé]v\s+elej"
+_ELOZO = (r"el[oő]z[oő]\s+(?:[eé]v|[eé]vi|id[oő]szak\S*|h[oó]nap\S*|sz[aá]ml\S*)(?!\S*\s+[oó]ta\b)"
+          r"|tavaly|m[uú]lt\s+[eé]v|halmozott|kumul|[eé]v\s+elej")  # „előző számla óta” = tárgyidőszak
 _MEROSOR = re.compile(r"(?i)m[eé]r[oő][aá]ll[aá]s|m[eé]r[oő]\S*\s+(?:nyit[oó]|z[aá]r[oó])|(?:nyit[oó]|z[aá]r[oó])\s+[aá]ll[aá]s")
 
 
@@ -164,7 +165,7 @@ def llm_tartalek(dok: Dokumentum, e: Eredmeny, tipus: str, mit: str, egyseg: str
 
 def villamos(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "kWh") or sor_ertek(mero_nelkul(dok.szoveg), r"fogyaszt[aá]s", "kWh")
+    r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "kWh") or sor_ertek(mero_nelkul(dok.szoveg), r"fogyaszt(?:[aá]s|ott)", "kWh")
     if not r:
         r = sor_ertek(dok.szoveg, r"elsz[aá]molt\s+fogyaszt[aá]s", "MWh")
         if r:
@@ -202,12 +203,19 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
     if r:
         _tetel(e, dok, "foldgaz", r[0], "kWh", tol, ig, "Elszámolt energia", r[1], nyito=nyito, zaro=zaro)
         return
-    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", "MJ") or sor_ertek(mero_nelkul(sz), r"(?:energia|mennyis[eé]g)", "MJ")
+    mj = r"MJ(?!\s*/)"  # az „MJ/m³” hőérték, nem energiamennyiség
+    r = sor_ertek(sz, r"elsz[aá]molt\s+(?:energia|h[oő]mennyis[eé]g)", mj) or sor_ertek(mero_nelkul(sz), r"(?:energia|mennyis[eé]g)", mj)
     if r:
         e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
         _tetel(e, dok, "foldgaz", r[0] / 3.6, "kWh", tol, ig, "Elszámolt energia (MJ / 3,6)", r[1], nyito=nyito, zaro=zaro)
         return
-    m = re.search(r"(?im)^.*?(?:elsz[aá]molt|energia|mennyis[eé]g)[^\n\d]*?\((kWh|MJ)\)[^\n\d]*?(" + SZAM + ")",
+    m3 = sor_ertek(sz, r"(?:elfogyasztott\s+g[aá]zmennyis[eé]g|g[aá]zmennyis[eé]g|fogyaszt[aá]s)", r"(?:m³|m3)")
+    he = sor_ertek(sz, r"h[oő][eé]rt[eé]k", r"MJ/(?:m³|m3)")
+    if m3 and he:
+        _tetel(e, dok, "foldgaz", m3[0] * he[0] / 3.6, "kWh", tol, ig, "m³ × hőérték / 3,6",
+               f"{m3[1]} | {he[1]}", nyito=nyito, zaro=zaro)
+        return
+    m = re.search(r"(?im)^.*?(?:elsz[aá]molt|energia|mennyis[eé]g)[^\n\d]*?\((kWh|MJ)\)[^\n\d]*?(?<![\d.,])(" + SZAM + r")[ \t]*$",
                   mero_nelkul(sz))
     if m:  # egység a szám előtt: „Elszámolt energia (MJ) 140 019”
         sor = m.group(0).strip()
@@ -217,12 +225,6 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
                    nyito=nyito, zaro=zaro)
         else:
             _tetel(e, dok, "foldgaz", szam(m.group(2)), "kWh", tol, ig, "Elszámolt energia", sor, nyito=nyito, zaro=zaro)
-        return
-    m3 = sor_ertek(sz, r"(?:elfogyasztott\s+g[aá]zmennyis[eé]g|g[aá]zmennyis[eé]g|fogyaszt[aá]s)", r"(?:m³|m3)")
-    he = sor_ertek(sz, r"h[oő][eé]rt[eé]k", r"MJ/(?:m³|m3)")
-    if m3 and he:
-        _tetel(e, dok, "foldgaz", m3[0] * he[0] / 3.6, "kWh", tol, ig, "m³ × hőérték / 3,6",
-               f"{m3[1]} | {he[1]}", nyito=nyito, zaro=zaro)
         return
     if not llm_tartalek(dok, e, "foldgaz", "a földgázszámlán elszámolt energia", "kWh"):
         e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a földgáz elszámolt energiáját")
@@ -243,7 +245,8 @@ def _hosorok(szoveg: str) -> list[tuple[float, str, str]]:
         if not sor:
             continue
         m = (re.search(r"(?i)(?<![\d.,])(" + SZAM + r")\s*(GJ|MJ|MWh|kWh)\b", sor)
-             or re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(?<![\d.,])(" + SZAM + r")", sor))
+             or (not re.search(r"\bFt\b", sor)  # zárójeles egység: pénzösszeg/egységár sorában nem
+                 and re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(?<![\d.,])(" + SZAM + r")", sor)))
         if not m:
             continue
         szam_s, egys = (m.group(1), m.group(2)) if m.group(1)[0].isdigit() or m.group(1)[0] in "-−" else (m.group(2), m.group(1))
