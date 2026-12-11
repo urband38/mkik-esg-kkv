@@ -54,6 +54,24 @@ python futtat.py <cég_mappa> 04 --valaszok valaszok.json --ki kimenetek/
 **Elvek:** a számítás determinisztikus, közbenső értéket nem kerekítünk; minden érték `{érték, forrás, képlet, anomáliák}`
 rekordként utazik; a tulajdonosi válaszokat az eszköz kérdezi, nem olvassa be fájlból.
 
+## Eredmény a mintacégeken
+
+A versenycsomag `ellenorzo.py`-jával mérve (a tulajdonosi kérdésekre adott válaszokkal):
+
+| Cég | Egyező mezők | Pont | Felismert anomáliák |
+|---|---|---|---|
+| 01 Kovászos Kenyér Kft. | 54/54 | 30/30 | 2/2 |
+| 02 Precízfém Kft. | 54/54 | 30/30 | 4/4 |
+| 03 Tiszaút Trans Kft. (szkennelt kivonattal) | 54/54 | 30/30 | 4/4 |
+
+```bash
+python tests/osszevet.py <versenyzoi_csomag_mappa>
+```
+
+A szkennelt üzemanyag-kivonatnál az OCR-t tranzakciónként ellenőrizzük: a *mennyiség × egységár = bruttó összeg*
+összefüggésből a legkevesebb számjegy-javítással konzisztens olvasatot választjuk, így a félreolvasott számjegyek is
+javíthatók – a javított sorok forrása „OCR-tranzakció” jelöléssel szerepel.
+
 ## Tesztek
 
 ```bash
