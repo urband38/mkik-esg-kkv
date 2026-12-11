@@ -14,7 +14,7 @@ from motor import llm
 from motor.anomaliak import LEIRASOK
 from motor.export import formatum_hibak, kimenet_dict, ment_csv
 from motor.folyamat import feldolgoz, nyitott_kerdesek
-from motor.jelentes import FIGYELMEZTETES, kerdoiv_pdf, kerdoiv_xlsx, pdf_jelentes
+from motor.jelentes import FIGYELMEZTETES, fejlesztesi_javaslatok, kerdoiv_pdf, kerdoiv_xlsx, pdf_jelentes
 from motor.mezok import MEZOK
 from motor.modell import Ertek
 
@@ -96,8 +96,28 @@ e = st.session_state.get("eredmeny")
 if not e:
     st.stop()
 
+# ---------------- Összefoglaló ----------------
+def _v(k):
+    x = e.ertekek.get(k)
+    return float(x.ertek) if x and x.ertek is not None else None
+
+st.header("Összefoglaló")
+m = st.columns(5)
+m[0].metric("Energiafelhasználás", f"{(_v('E08') or 0):,.1f} MWh".replace(",", " ").replace(".", ","))
+m[1].metric("Kibocsátás (Scope 1+2)", f"{(_v('G03') or 0):,.1f} t CO₂e".replace(",", " ").replace(".", ","))
+m[2].metric("Megújuló arány", f"{(_v('E11') or 0):.1f} %".replace(".", ","))
+m[3].metric("Létszám", f"{int(_v('M01') or 0)} fő")
+m[4].metric("Felismert buktató", f"{len(e.anomalia_kodok())} féle")
+javaslatok = fejlesztesi_javaslatok(e)
+if javaslatok:
+    with st.expander(f"💡 Fejlesztési javaslatok ({len(javaslatok)})"):
+        for j in javaslatok:
+            st.markdown(f"- {j}")
+
 # ---------------- 3. Ellenőrzés ----------------
 st.header("3. Ellenőrzés és jóváhagyás")
+st.caption("Minden szám mellett ott a forrásdokumentum és a képlet. Ha valami nem stimmel, írja át az „Érték” oszlopban – "
+           "a javított érték „kézi javítás” jelöléssel kerül a jelentésbe.")
 gyanus = {k for a in e.anomaliak for k in a.mezok}
 sorok = []
 for kod, m in MEZOK.items():
@@ -117,10 +137,14 @@ for _, s in szerk.iterrows():
     if True:
         e.ertekek[s["Kód"]] = Ertek(s["Kód"], s["Érték"], "Kézi javítás a felületen", kezi=True)
 
-st.subheader("Felismert buktatók")
+st.subheader("⚠️ Amire figyeltünk a dokumentumokban")
+st.caption("Ezeket az eltéréseket az eszköz automatikusan felismerte és a módszertan szerint kezelte – érdemes átnézni.")
 if e.anomaliak:
-    st.dataframe(pd.DataFrame([{"Kód": a.kod, "Mit jelent": a.leiras or LEIRASOK.get(a.kod, ""), "Dokumentum": a.fajl}
-                               for a in e.anomaliak]), hide_index=True, width="stretch")
+    for kod in e.anomalia_kodok():
+        lista = [a for a in e.anomaliak if a.kod == kod]
+        with st.expander(f"**{kod}** – {LEIRASOK.get(kod, '')} ({len(lista)} dokumentum)"):
+            for a in lista:
+                st.markdown(f"- `{a.fajl}` – {a.leiras}")
 else:
     st.write("Nem találtunk eltérést.")
 if e.hianyzo_kerdesek:
