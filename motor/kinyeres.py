@@ -194,34 +194,58 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
         e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a földgáz elszámolt energiáját")
 
 
+_HO_EGYSEG = {"gj": 277.78, "mj": 1 / 3.6, "mwh": 1000.0, "kwh": 1.0}
+_HO_CIMKE = r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g|h[oő]fogyaszt|[oö]sszes|h[oő]d[ií]j)"
+
+
+def _hosorok(szoveg: str) -> list[tuple[float, str, str]]:
+    """A távhőszámla hőmennyiség-sorai: (kWh, eredeti egység, sor). Mérőállás- és egységár-sor nélkül;
+    az egység a szám után ('45,6 GJ') vagy előtte, zárójelben ('Hőmennyiség (GJ) 45,6') is állhat."""
+    sorok = []
+    for sor in mero_nelkul(szoveg).splitlines():
+        if not re.search(r"(?i)" + _HO_CIMKE, sor) or re.search(r"(?i)teljes[ií]tm[eé]ny|GJ/h|l[eé]gm", sor):
+            continue
+        m = (re.search(r"(?i)[^\d\n]*?(" + SZAM + r")\s*(GJ|MJ|MWh|kWh)\b", sor)
+             or re.search(r"(?i)\((GJ|MJ|MWh|kWh)\)[^\d\n]*?(" + SZAM + r")", sor))
+        if not m:
+            continue
+        szam_s, egys = (m.group(1), m.group(2)) if m.group(1)[0].isdigit() or m.group(1)[0] in "-−" else (m.group(2), m.group(1))
+        sorok.append((szam(szam_s) * _HO_EGYSEG[egys.lower()], egys, sor.strip()))
+    return sorok
+
+
 def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
-    tiszta = mero_nelkul(dok.szoveg)
-    r = (sor_ertek(tiszta, r"elsz[aá]molt\s+(?:h[oő]mennyis[eé]g|h[oő]|energia|fogyaszt[aá]s)", "GJ")
-         or sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g|h[oő]fogyaszt)", "GJ"))
-    if r:
+    meroallasok = {"nyito": meroallas(dok.szoveg, "nyit[oó]"), "zaro": meroallas(dok.szoveg, "z[aá]r[oó]")}
+    sorok = _hosorok(dok.szoveg)
+    osszes = [s for s in sorok if re.search(r"(?i)[oö]sszes", s[2])]
+    elszamolt = [s for s in sorok if re.search(r"(?i)elsz[aá]molt", s[2]) and not re.search(r"(?i)ebb[oő]l", s[2])]
+    if osszes:
+        valasztott = [osszes[0]]
+    elif elszamolt:
+        valasztott = [elszamolt[0]]
+    else:
+        reszek = [s for s in sorok if not re.search(r"(?i)h[oő]d[ií]j", s[2])] or sorok
+        # ha egy sor a többi összege (pl. „ebből fűtés / ebből HMV” bontás mellett), csak az számít
+        teljes = [s for s in reszek if len(reszek) > 2 and abs(s[0] - (sum(x[0] for x in reszek) - s[0])) < 1e-6]
+        valasztott = teljes[:1] or reszek
+    if not valasztott:  # tartalék: a díjtétel sorában álló GJ-mennyiség (pl. „Hődíj 45,5 GJ 7 000 Ft/GJ”)
+        for sor in dok.szoveg.splitlines():
+            m = re.search(r"(" + SZAM + r")\s*GJ\b(?!\s*/)", sor)
+            if m and re.search(r"(?i)h[oő]", sor) and not re.search(r"(?i)m[eé]r[oő]|[aá]ll[aá]s|GJ/h", sor):
+                valasztott = [(szam(m.group(1)) * 277.78, "GJ", sor.strip())]
+                break
+    if not valasztott:
+        if not llm_tartalek(dok, e, "tavho", "a távhőszámlán elszámolt hőmennyiség", "kWh"):
+            e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
+        return
+    egysegek = {s[1].lower() for s in valasztott}
+    if "gj" in egysegek:
         e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
-        _tetel(e, dok, "tavho", r[0] * 277.78, "kWh", tol, ig, "Elszámolt hő (GJ × 277,78)", r[1])
-        return
-    r = sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "kWh")
-    if r:
-        _tetel(e, dok, "tavho", r[0], "kWh", tol, ig, "Elszámolt hő", r[1])
-        return
-    r = sor_ertek(tiszta, r"(?:elsz[aá]molt|fogyaszt|h[oő]mennyis[eé]g)", "MWh")
-    if r:
-        _tetel(e, dok, "tavho", r[0] * 1000, "kWh", tol, ig, "Elszámolt hő (MWh)", r[1])
-        return
-    # tartalék: az első olyan sor, amelyben GJ-mennyiség áll (nem mérőállás, nem egységár)
-    for sor in tiszta.splitlines():
-        if re.search(r"(?i)teljes[ií]tm[eé]ny|GJ/h", sor):
-            continue
-        m = re.search(r"(" + SZAM + r")\s*GJ\b", sor)
-        if m:
-            e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
-            _tetel(e, dok, "tavho", szam(m.group(1)) * 277.78, "kWh", tol, ig, "Hőmennyiség (GJ × 277,78)", sor.strip())
-            return
-    if not llm_tartalek(dok, e, "tavho", "a távhőszámlán elszámolt hőmennyiség", "kWh"):
-        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
+    kwh = sum(s[0] for s in valasztott)
+    hely = "Elszámolt hő" + (f" ({'/'.join(sorted(egysegek))} → kWh)" if egysegek != {"kwh"} else "") \
+        + (f", {len(valasztott)} sor összege" if len(valasztott) > 1 else "")
+    _tetel(e, dok, "tavho", kwh, "kWh", tol, ig, hely, " | ".join(s[2] for s in valasztott), **meroallasok)
 
 
 def viz(dok: Dokumentum, e: Eredmeny) -> None:
