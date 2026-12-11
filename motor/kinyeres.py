@@ -169,6 +169,15 @@ def tavho(dok: Dokumentum, e: Eredmeny) -> None:
     if r:
         _tetel(e, dok, "tavho", r[0] * 1000, "kWh", tol, ig, "Elszámolt hő (MWh)", r[1])
         return
+    # tartalék: az első olyan sor, amelyben GJ-mennyiség áll (nem mérőállás, nem egységár)
+    for sor in dok.szoveg.splitlines():
+        if re.search(r"(?i)m[eé]r[oő][aá]ll[aá]s|Ft\s*/\s*GJ|teljes[ií]tm[eé]ny|GJ/h", sor):
+            continue
+        m = re.search(r"(" + SZAM + r")\s*GJ\b", sor)
+        if m:
+            e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
+            _tetel(e, dok, "tavho", szam(m.group(1)) * 277.78, "kWh", tol, ig, "Hőmennyiség (GJ × 277,78)", sor.strip())
+            return
     e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
 
 
