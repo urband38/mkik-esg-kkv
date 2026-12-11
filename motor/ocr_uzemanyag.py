@@ -22,6 +22,43 @@ def _termek(szo: str) -> str | None:
     return None  # AdBlue, mosás, ablakmosó: nem üzemanyag
 
 
+def _valtozatok(ertek: float, tizedes: int) -> list[tuple[float, int]]:
+    """Az érték és egy számjegyében eltérő (cserélt vagy kimaradt) OCR-változatai: (érték, szerkesztések száma)."""
+    sz = f"{ertek:.{tizedes}f}".replace(".", "")
+    ki = [(ertek, 0)]
+    for i in range(len(sz)):
+        for d in "0123456789":
+            if d != sz[i]:
+                ki.append((int(sz[:i] + d + sz[i + 1:]) / 10 ** tizedes, 1))
+    for i in range(len(sz) + 1):
+        for d in "0123456789":
+            ki.append((int(sz[:i] + d + sz[i:]) / 10 ** tizedes, 1))
+    return ki
+
+
+def _elteres(a: int, b: int) -> int:
+    x, y = str(a), str(b)
+    if len(x) != len(y):
+        return 9
+    return sum(p != q for p, q in zip(x, y))
+
+
+def javit(qv: float, pv: float, tv: int) -> float | None:
+    """A legkevesebb számjegy-javítással konzisztens (mennyiség × egységár = összeg) olvasat mennyisége.
+    Legfeljebb 2 javítást engedünk; döntetlennél az összeg javítását részesítjük előnyben."""
+    legjobb = None
+    for q, eq in _valtozatok(qv, 2):
+        for p, ep in _valtozatok(pv, 2):
+            if eq + ep > 2:
+                continue
+            t = round(q * p)
+            et = min(_elteres(t + d, tv) for d in (-1, 0, 1))
+            ossz = eq + ep + et
+            if ossz <= 2 and (legjobb is None or (ossz, eq) < legjobb[0]):
+                legjobb = ((ossz, eq), q)
+    return legjobb[1] if legjobb else None
+
+
 def ertelmez_sor(sor: str) -> dict | None:
     if not re.search(r"20\d\d\.?\s?\d\d\.?\s?\d\d", sor):
         return None
@@ -31,29 +68,28 @@ def ertelmez_sor(sor: str) -> dict | None:
     rendszam = re.search(r"[A-Z]{2,4}-\d{2,4}", sor[:m.start()])
     maradek = sor[m.end():]
     q = re.search(r"(\d{1,4})[,.](\d{2})", maradek)
+    q6 = re.search(r"\b(\d{3})(\d{2})1?\b", maradek)
+    if q and q6 and q6.start() < q.start():
+        q = q6  # „371431” = 371,43 l – a vessző és az egység elveszett
     if not q:
         q6 = re.search(r"\b(\d{3})(\d{2})1?\b", maradek)
         q = q6
     qv = float(q.group(1) + "." + q.group(2)) if q else None
     utana = maradek[q.end():] if q else maradek
-    p = re.search(r"(\d{3})[,.](\d{2})", utana)
+    utana = utana.replace("$", "5").replace("S", "5")
+    p = re.search(r"(\d{3})[,.](\d{2})", utana) or re.search(r"\b(\d{3})(\d{2})\b", utana)
     pv = float(p.group(1) + "." + p.group(2)) if p else None
     t = re.search(r"(\d{1,3})\s?(\d{3})\D*$", maradek)
     tv = int(t.group(1) + t.group(2)) if t else None
     megbizhato = True
     if qv and pv and tv and abs(qv * pv - tv) <= 0.6 + 0.005 * qv:
         pass
-    elif pv and tv and 300 <= pv <= 1000:
-        alap = round(tv / pv, 2)
-        jeloltek = [round(alap + d / 100, 2) for d in range(-4, 5)]
-        jo = [c for c in jeloltek if abs(round(c * pv) - tv) <= 1]
-        megbizhato = False
-        if jo and qv is not None:
-            c = min(jo, key=lambda c: abs(c - qv))
-            a, b = f"{qv:.2f}".replace(".", ""), f"{c:.2f}".replace(".", "")
-            # csak tipikus OCR-hibát javítunk: kimaradt számjegy (29,99 → 289,99)
-            if len(b) == len(a) + 1 and any(b[:i] + b[i + 1:] == a for i in range(len(b))):
-                qv, megbizhato = c, True
+    elif qv and pv and tv:
+        javitott = javit(qv, pv, tv)
+        if javitott:
+            qv = javitott
+        else:
+            megbizhato = False
     else:
         megbizhato = False
     if qv is None:

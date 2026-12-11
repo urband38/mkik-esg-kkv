@@ -29,7 +29,7 @@ def adatkezeles_allapot() -> tuple[str, str]:
     """(szint, magyar szöveg) – a felület ezt mutatja, hogy a felhasználó tudja, hova kerül az adat."""
     b = beallitas()
     if not b["url"]:
-        return "helyi", "Nyelvi modell kikapcsolva – minden adat a saját gépén marad."
+        return "helyi", "Nyelvi modell kikapcsolva – a dokumentumok nem kerülnek külső MI-szolgáltatóhoz (a számítás szabályalapú)."
     host = urlparse(b["url"]).hostname or ""
     if host in HELYI_HOSTOK:
         return "helyi", f"Helyben futó nyelvi modell ({b['modell']}) – az adat nem hagyja el a gépet."
