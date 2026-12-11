@@ -48,9 +48,21 @@ def felismer_tipus(dok: Dokumentum) -> str:
     for tipus, szavak in szabalyok:
         if any(sz in ut for sz in szavak):
             return tipus
-    sz = ekezet_nelkul(dok.szoveg[:2500])
+    sz = ekezet_nelkul(dok.szoveg[:4000])
+    if dok.tablak:  # Excel: a fejléc alapján
+        for tipus, kulcs in [("hulladek", "kezelesi kod"), ("baleset", "munkakeptelenseg"), ("napelem", "helyben felhasznalt"),
+                             ("hr", "belepes"), ("hr", "ledolgozott"), ("flotta", "rendszam"), ("lpg", "palack")]:
+            if kulcs in sz:
+                return tipus
+    if dok.szkennelt or dok.ut.suffix.lower() == ".pdf":
+        from .ocr_uzemanyag import ertelmez_sor
+        if sum(1 for sor in dok.szoveg.splitlines() if (r := ertelmez_sor(sor)) and r["termek"]) >= 3:
+            return "uzemanyag"
+    if dok.ut.suffix.lower() == ".json" and "telephely" in sz:
+        return "cegadatok"
     for tipus, kulcs in [("villamos", "villamosenergia"), ("foldgaz", "foldgaz"), ("tavho", "tavho"),
-                         ("viz", "vizfogyasztas"), ("uzemanyag", "uzemanyagkartya"), ("lpg", "pb-gaz")]:
+                         ("viz", "vizfogyasztas"), ("uzemanyag", "uzemanyagkartya"), ("lpg", "pb-gaz"), ("lpg", "palack"),
+                         ("tavho", "hoszolgaltat"), ("uzemanyag", "tranzakci")]:
         if kulcs in sz:
             return tipus
     return "egyeb"
