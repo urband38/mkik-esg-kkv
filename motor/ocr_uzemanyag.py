@@ -59,6 +59,15 @@ def javit(qv: float, pv: float, tv: int) -> float | None:
     return legjobb[1] if legjobb else None
 
 
+_OCR_CSERE = str.maketrans({"Z": "2", "z": "2", "I": "1", "l": "1", "|": "1", "!": "1", "O": "0", "o": "0",
+                            "S": "5", "$": "5", "B": "8"})
+
+
+def _ocr_szamjegyek(szoveg: str) -> str:
+    """A szöveg számjegyei a tipikus OCR-tévesztések visszacserélése után, elválasztók nélkül."""
+    return re.sub(r"\D", "", szoveg.translate(_OCR_CSERE))
+
+
 def ertelmez_sor(sor: str) -> dict | None:
     if not re.search(r"20\d\d\.?\s?\d\d\.?\s?\d\d", sor):
         return None
@@ -92,6 +101,17 @@ def ertelmez_sor(sor: str) -> dict | None:
             megbizhato = False
     else:
         megbizhato = False
+    if not megbizhato and tv:
+        # Tartalék: a mennyiség maga olvashatatlan (pl. „Z4441I” = 244,41), de az egységár és az összeg megvan.
+        # q = összeg / egységár, és csak akkor fogadjuk el, ha a számjegyei (OCR-tévesztések visszacserélése után)
+        # tényleg ott állnak a sorban az egységár előtt.
+        for pm in re.finditer(r"(\d{3})[,.](\d{2})", maradek):
+            p2 = float(pm.group(1) + "." + pm.group(2))
+            q2 = round(tv / p2, 2) if p2 else 0
+            if 0 < q2 < 5000 and abs(q2 * p2 - tv) <= 0.6 + 0.005 * q2 \
+                    and f"{q2:.2f}".replace(".", "") in _ocr_szamjegyek(maradek[:pm.start()]):
+                qv, megbizhato = q2, True
+                break
     if qv is None:
         return None
     return {"termek": _termek(m.group(0)), "termek_nyers": m.group(0), "mennyiseg": qv,

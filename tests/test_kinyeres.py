@@ -43,3 +43,9 @@ def test_ocr_javitas():
     assert r["mennyiseg"] == 278.48
     r = ertelmez_sor("2025.08.09. | Kecskemét MNT-307 | Gazolaj 342,811 /605,97 | 207 490")
     assert r["mennyiseg"] == 342.41
+
+
+def test_ocr_olvashatatlan_mennyiseg_osszegbol():
+    # magyar OCR: „244,41” → „Z4441I”; a mennyiség = összeg / egységár, ha a számjegyei a sorban vannak
+    r = ertelmez_sor("|2025.08.24. (MO Gyál pihenő MNT-310 — [Gázolaj Z4441I [596,07 | 145 687")
+    assert r["mennyiseg"] == 244.41 and r["megbizhato"]
