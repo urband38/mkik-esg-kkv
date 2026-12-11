@@ -117,6 +117,24 @@ def _tetel(e: Eredmeny, dok, tipus, menny, egys, tol, ig, hely, nyers, **meta) -
     return t
 
 
+# ---------------- nyelvi modelles tartalék ----------------
+
+def llm_tartalek(dok: Dokumentum, e: Eredmeny, tipus: str, mit: str, egyseg: str, szorzo: float = 1.0) -> bool:
+    """Ha a szabályok nem találják az értéket, és be van kapcsolva nyelvi modell, az próbálja kiolvasni.
+    Csak a dokumentumban szó szerint szereplő sort fogadjuk el (llm.kinyer_ertek ellenőrzi)."""
+    from . import llm
+    adat = llm.kinyer_ertek(dok.szoveg, f"{mit} ({egyseg})")
+    if not adat or adat.get("ertek") is None:
+        return False
+    tol, ig = idoszak(dok.szoveg)
+    kapott = str(adat.get("egyseg", "")).lower()
+    if egyseg == "kWh":
+        szorzo *= {"gj": 277.78, "mj": 1 / 3.6, "mwh": 1000.0}.get(kapott, 1.0)
+    _tetel(e, dok, tipus, float(adat["ertek"]) * szorzo, egyseg, tol, ig, f"{mit} – nyelvi modell olvasta ki, ELLENŐRIZENDŐ",
+           adat["idezet"], llm=True)
+    return True
+
+
 # ---------------- közüzemi számlák ----------------
 
 def villamos(dok: Dokumentum, e: Eredmeny) -> None:
@@ -127,7 +145,8 @@ def villamos(dok: Dokumentum, e: Eredmeny) -> None:
         if r:
             r = (r[0] * 1000, r[1])
     if not r:
-        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam az elszámolt fogyasztást")
+        if not llm_tartalek(dok, e, "villamos_halozat", "a számlán elszámolt villamosenergia-fogyasztás", "kWh"):
+            e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam az elszámolt fogyasztást")
         return
     zold = bool(re.search(r"(?i)sz[aá]rmaz[aá]si\s+garancia|100\s*%\s*meg[uú]jul", dok.szoveg))
     _tetel(e, dok, "villamos_halozat", r[0], "kWh", tol, ig, "Elszámolt fogyasztás", r[1],
@@ -163,7 +182,8 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
         _tetel(e, dok, "foldgaz", m3[0] * he[0] / 3.6, "kWh", tol, ig, "m³ × hőérték / 3,6",
                f"{m3[1]} | {he[1]}", nyito=nyito, zaro=zaro)
         return
-    e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a földgáz elszámolt energiáját")
+    if not llm_tartalek(dok, e, "foldgaz", "a földgázszámlán elszámolt energia", "kWh"):
+        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a földgáz elszámolt energiáját")
 
 
 def tavho(dok: Dokumentum, e: Eredmeny) -> None:
@@ -190,14 +210,16 @@ def tavho(dok: Dokumentum, e: Eredmeny) -> None:
             e.anomalia("MERTEKEGYSEG_GJ", "A távhőszámla GJ-ban számol: 1 GJ = 277,78 kWh.", dok.rel)
             _tetel(e, dok, "tavho", szam(m.group(1)) * 277.78, "kWh", tol, ig, "Hőmennyiség (GJ × 277,78)", sor.strip())
             return
-    e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
+    if not llm_tartalek(dok, e, "tavho", "a távhőszámlán elszámolt hőmennyiség", "kWh"):
+        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a távhő mennyiségét")
 
 
 def viz(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(dok.szoveg)
     r = sor_ertek(dok.szoveg, r"v[ií]zfogyaszt[aá]s", r"(?:m³|m3)") or sor_ertek(dok.szoveg, r"(?:iv[oó]v[ií]z|fogyaszt[aá]s)", r"(?:m³|m3)")
     if not r:
-        e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a vízfogyasztást")
+        if not llm_tartalek(dok, e, "viz", "a vízszámlán elszámolt vízfogyasztás", "m3"):
+            e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam a vízfogyasztást")
         return
     _tetel(e, dok, "viz", r[0], "m3", tol, ig, "Vízfogyasztás", r[1],
            nyito=meroallas(dok.szoveg, "nyit[oó]"), zaro=meroallas(dok.szoveg, "z[aá]r[oó]"))

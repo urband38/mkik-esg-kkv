@@ -25,6 +25,17 @@ docker compose exec ollama ollama pull qwen2.5:7b-instruct
 EU-s felhőmodellel (pl. Mistral): `LLM_URL=https://api.mistral.ai/v1 LLM_MODELL=mistral-small-latest LLM_KULCS=...`
 – a felület ilyenkor **sárga figyelmeztetéssel jelzi**, hogy adat harmadik félhez kerül.
 
+## Adatvédelem és helyi futtatás
+
+- **Alapértelmezés: nincs nyelvi modell, nincs külső adatküldés.** A kinyerés szabályalapú (pdfplumber, helyi Tesseract OCR),
+  a számítás determinisztikus Python-kód – a teljes feldolgozás a saját gépen, Docker-konténerben fut.
+- **Nyelvi modell csak tartalékként**, ha egy számla szerkezetét a szabályok nem ismerik fel – és csak a dokumentumban
+  *szó szerint* szereplő sort fogadjuk el (hallucináció-szűrő). Konfigurációval cserélhető (`LLM_URL`, `LLM_MODELL`, `LLM_KULCS`,
+  bármely OpenAI-kompatibilis végpont): helyben futó Ollama, vagy EU-s szolgáltató (pl. Mistral).
+- **A felület jelzi**, ha adat harmadik félhez kerül (sárga figyelmeztetés a külső végpont nevével); helyi modellnél zöld jelzés.
+- Az eszköz minden oldalon jelzi, hogy **mesterséges intelligenciát használó eszköz**, és a kimenet **nem szakértői tanácsadás**.
+- A nyilvános Railway-demó csak a verseny fiktív adataival használandó; éles adatokhoz a helyi (Docker) futtatás javasolt.
+
 ## Használat
 
 1. **Feltöltés** – a cég dokumentumai ZIP-ben (mappaszerkezettel) vagy egyenként: PDF- és képszámlák, Excel-táblák.
