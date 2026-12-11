@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from motor.export import ment_csv, ment_json
-from motor.folyamat import feldolgoz
+from motor.folyamat import feldolgoz, nyitott_kerdesek
 from motor.jelentes import kerdoiv_pdf, kerdoiv_xlsx, pdf_jelentes
 
 CEGEK = {"01": "Kovászos Kenyér Kft.", "02": "Precízfém Kft.", "03": "Tiszaút Trans Kft.", "04": "PapírPont Nyomda Kft."}
@@ -37,6 +37,14 @@ def main() -> None:
     print(f"Kész: {a.ki}/  · anomáliák: {', '.join(e.anomalia_kodok()) or '—'}")
     for h in hibak:
         print("  FIGYELEM:", h)
+    for h in e.hianyzo_kerdesek:
+        print("  NEM KIOLVASOTT:", h)
+    for d in e.dokumentumok:
+        if d["tipus"] in ("egyeb", "olvashatatlan") or (not d["tetelek"] and d["tipus"] not in ("flotta", "cegadatok", "hr")):
+            print(f"  ELLENŐRIZENDŐ DOKUMENTUM: {d['fajl']} (típus: {d['tipus']}, kiolvasott tétel: {d['tetelek']})")
+    nyitott = [k.kulcs for k in nyitott_kerdesek(e)]
+    if nyitott:
+        print("  MEGVÁLASZOLATLAN HIÁNYPÓTLÓ KÉRDÉS:", ", ".join(nyitott))
 
 
 if __name__ == "__main__":
