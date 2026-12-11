@@ -311,7 +311,7 @@ def hulladek(dok: Dokumentum, e: Eredmeny) -> None:
             e.tetelek.append(Tetel("hulladek", tonna, "t", str(r[1]) if len(r) > 1 else None, None,
                                    Forras(dok.rel, f"{lap} – {r[0]} ({kod}, {kezeles})", f"{menny} {egys}"),
                                    {"veszelyes": "*" in kod, "kezeles": kezeles, "veszelyes_jelolt": veszelyes}))
-        if "t" in egysegek and len(egysegek) > 1:
+        if any(u.startswith("t") for u in egysegek) and len(egysegek) > 1:
             e.anomalia("MERTEKEGYSEG_TONNA", "Az igazolásokon vegyesen kg és tonna szerepel – egységesen tonnára váltva.",
                        dok.rel)
         return

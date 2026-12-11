@@ -79,6 +79,29 @@ def _tabla(sorok, szelessegek):
     return t
 
 
+def fejlesztesi_javaslatok(e: Eredmeny) -> list[str]:
+    """Egyszerű, szabályalapú javaslatok a mutatók alapján (nem szakértői tanácsadás)."""
+    v = lambda k: float(e.ertekek[k].ertek) if k in e.ertekek and e.ertekek[k].ertek is not None else None
+    j = []
+    if (v("E02") or 0) == 0 and (v("E01") or 0) > 20:
+        j.append("Saját napelemes rendszer: a hálózati villamosenergia-vételezés egy része kiváltható, ami a Scope 2 "
+                 "kibocsátást és a költségeket is csökkenti. Érdemes megnézni az aktuális KKV-energiahatékonysági pályázatokat.")
+    if v("E03") and v("E08") and v("E03") / v("E08") > 0.3:
+        j.append("A földgáz adja az energiafelhasználás jelentős részét: hőszivattyú, hővisszanyerés vagy "
+                 "épületszigetelés vizsgálata javasolt.")
+    if v("E05") and v("E08") and v("E05") / v("E08") > 0.3:
+        j.append("A gázolaj a legnagyobb kibocsátási tétel: flottaoptimalizálás, takarékos vezetési tréning és "
+                 "alternatív hajtás (pl. elektromos, LNG) mérlegelése javasolt.")
+    if v("H07") is not None and v("H07") < 50 and (v("H01") or 0) > 0:
+        j.append("Az újrahasznosítási arány 50% alatt van: szelektív gyűjtés bővítése, hasznosító átvevő keresése.")
+    for kod, szoveg in [("P01", "írásos környezetvédelmi szabályzat"), ("P04", "etikai kódex / korrupcióellenes szabályzat"),
+                        ("P06", "beszállítói magatartási kódex")]:
+        if kod in e.ertekek and e.ertekek[kod].ertek is False:
+            j.append(f"Hiányzik: {szoveg}. Egyszerű, 1–2 oldalas dokumentummal pótolható, és a nagyvállalati vevők "
+                     "beszállítói kérdőívei rendszeresen rákérdeznek.")
+    return j
+
+
 def pdf_jelentes(e: Eredmeny, cegnev: str, cel: Path) -> None:
     st = _stilusok()
     doc = SimpleDocTemplate(str(cel), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
@@ -101,6 +124,12 @@ def pdf_jelentes(e: Eredmeny, cegnev: str, cel: Path) -> None:
                           Paragraph(ert.forras_szoveg() if ert else "Hiányzó adat", st["kicsi"])])
         elemek.append(_tabla(sorok, [12 * mm, 60 * mm, 32 * mm, 76 * mm]))
 
+    javaslatok = fejlesztesi_javaslatok(e)
+    if javaslatok:
+        elemek.append(Paragraph("Fejlesztési javaslatok (tájékoztató jellegű)", st["fej"]))
+        for j in javaslatok:
+            elemek.append(Paragraph("• " + j, st["alap"]))
+
     elemek.append(Paragraph("Felismert eltérések és buktatók", st["fej"]))
     if e.anomaliak:
         sorok = [[Paragraph("<b>Kód</b>", st["alap"]), Paragraph("<b>Leírás</b>", st["alap"]), Paragraph("<b>Dokumentum</b>", st["alap"])]]
@@ -113,16 +142,31 @@ def pdf_jelentes(e: Eredmeny, cegnev: str, cel: Path) -> None:
     doc.build(elemek)
 
 
-def kerdoiv_sorok(e: Eredmeny) -> list[tuple[str, str, str, str]]:
+KERDOIV_SABLON = Path(__file__).resolve().parent.parent / "adatok" / "kerdoiv_sablon.json"
+
+
+def kerdoiv_sorok(e: Eredmeny, sablon: Path = KERDOIV_SABLON) -> list[tuple[str, str, str, str]]:
+    """A kérdőív a konfigurálható sablonból (adatok/kerdoiv_sablon.json) épül; a kérdés–mező
+    hozzárendelést a mezőkatalógus kérdőív-hivatkozása adja (pl. E08 · kérdőív K03)."""
+    import json
+    hozzarendeles = {kerdoiv_kod(m): kod for kod, m in MEZOK.items() if kerdoiv_kod(m)}
+    kerdesek = json.loads(sablon.read_text(encoding="utf-8"))["kerdesek"]
     sorok = []
-    for kod, m in MEZOK.items():
-        k = kerdoiv_kod(m)
-        if not k:
-            continue
-        ert = e.ertekek.get(kod)
-        egys = "" if m.egyseg == "–" else m.egyseg
-        sorok.append((k, m.nev, formaz(kod, ert.ertek if ert else None), egys))
-    return sorted(sorok, key=lambda s: int(s[0][1:]))
+    for k in kerdesek:
+        kod = hozzarendeles.get(k["id"])
+        if kod:
+            ert = e.ertekek.get(kod)
+            valasz = formaz(kod, ert.ertek if ert else None)
+        elif k["id"] == "K20":  # elítélés vagy bírság a C01/C02 mezőkből
+            c1, c2 = e.ertekek.get("C01"), e.ertekek.get("C02")
+            if c1 is None and c2 is None:
+                valasz = "—"
+            else:
+                valasz = "igen" if ((c1 and c1.ertek) or (c2 and c2.ertek)) else "nem"
+        else:
+            valasz = "—"
+        sorok.append((k["id"], k["kerdes"], valasz, k.get("mertekegyseg", "")))
+    return sorok
 
 
 def kerdoiv_xlsx(e: Eredmeny, cegnev: str, cel: Path) -> None:
