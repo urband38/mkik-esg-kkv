@@ -156,7 +156,8 @@ def villamos(dok: Dokumentum, e: Eredmeny) -> None:
         if not llm_tartalek(dok, e, "villamos_halozat", "a számlán elszámolt villamosenergia-fogyasztás", "kWh"):
             e.hianyzo_kerdesek.append(f"{dok.rel}: nem találtam az elszámolt fogyasztást")
         return
-    zold = bool(re.search(r"(?i)sz[aá]rmaz[aá]si\s+garancia|100\s*%\s*meg[uú]jul", dok.szoveg))
+    zold = any(re.search(r"(?i)sz[aá]rmaz[aá]si\s+garancia|100\s*%\s*meg[uú]jul", sor)
+               and not re.search(r"(?i)\bnem\b|\bnincs|n[eé]lk[uü]l|\b0\s*%", sor) for sor in dok.szoveg.splitlines())
     _tetel(e, dok, "villamos_halozat", r[0], "kWh", tol, ig, "Elszámolt fogyasztás", r[1],
            nyito=meroallas(dok.szoveg, "nyit[oó]"), zaro=meroallas(dok.szoveg, "z[aá]r[oó]"), megujulo=zold)
 
@@ -166,7 +167,12 @@ def foldgaz(dok: Dokumentum, e: Eredmeny) -> None:
     tol, ig = idoszak(sz)
     helyesbito = bool(re.search(r"(?i)helyesb[ií]t[oő]\s+sz[aá]mla", sz))
     if helyesbito:
-        r = sor_ertek(sz, r"helyes\s+mennyis[eé]g[^\n]*?/", "kWh")
+        r = sor_ertek(sz, r"helyes\s+mennyis[eé]g[^\n]*?/", "kWh") or sor_ertek(sz, r"helyes\s+mennyis[eé]g", "kWh")
+        if not r:
+            r = sor_ertek(sz, r"helyes\s+mennyis[eé]g[^\n]*?/", "MJ") or sor_ertek(sz, r"helyes\s+mennyis[eé]g", "MJ")
+            if r:
+                e.anomalia("MERTEKEGYSEG_MJ", "A gázszámla MJ-ban számol: kWh = MJ / 3,6.", dok.rel)
+                r = (r[0] / 3.6, r[1])
         if r:
             hz = re.search(r"(?i)helyes\s+z[aá]r[oó]\s+m[eé]r[oő][aá]ll[aá]s:?\s*(" + SZAM + ")", sz)
             _tetel(e, dok, "foldgaz", r[0], "kWh", tol, ig, "Helyes mennyiség (helyesbítő számla)", r[1],
@@ -265,6 +271,8 @@ def lpg(dok: Dokumentum, e: Eredmeny) -> None:
         m = (re.search(r"(" + SZAM + r")\s*(db)\b", sor) or re.search(r"(" + SZAM + r")\s*(kg|l|liter)\b", sor))
         if not m or not re.search(r"(?i)pb|lpg|g[aá]z|palack|propan", sor):
             continue
+        if re.search(r"(?i)bet[eé]t|kisz[aá]ll[ií]t|b[eé]rleti|szervizd[ií]j|fuvar", sor):
+            continue  # palack betétdíja, kiszállítás: nem gázmennyiség
         menny, egys = szam(m.group(1)), m.group(2)
         if egys == "db":
             kg_per = re.search(r"(\d+(?:,\d+)?)\s*kg", sor)
@@ -285,10 +293,12 @@ TRANZ = re.compile(r"^(20\d\d\.\d\d\.\d\d\.?)\s+(.*?)\s+([A-Z]{2,4}-?\d{2,4})\s+
 
 def termek_tipus(termek: str) -> str | None:
     t = ekezet_nelkul(termek)
-    if any(x in t for x in ["adblue", "mos", "ablak", "folyadek", "olaj ", "motorolaj", "kave", "etel", "ital", "matrica", "parkol"]):
+    if any(x in t for x in ["adblue", "mos", "ablak", "folyadek", "motorolaj", "kenoolaj", "kave", "etel", "ital", "matrica", "parkol"]):
         return None
     if "gazolaj" in t or "diesel" in t or "dizel" in t:
         return "gazolaj"
+    if re.search(r"\bolaj\b", t):
+        return None
     if "benzin" in t or re.search(r"\b9[58]\b|\b100\b", t):
         return "benzin"
     if "lpg" in t or "autogaz" in t:
