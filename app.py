@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import io
 import json
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -24,6 +25,8 @@ from motor.mezok import MEZOK
 from motor.modell import Ertek
 
 CEGEK = {"01": "Kovászos Kenyér Kft.", "02": "Precízfém Kft.", "03": "Tiszaút Trans Kft.", "04": "PapírPont Nyomda Kft."}
+ENGEDELYEZETT = {".zip", ".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".csv", ".json"}
+ZIP_MAX_FAJL, ZIP_MAX_BAJT = 2000, 300 * 1024 * 1024  # zip-bomba védelem
 TIPUS_NEV = {"villamos": "villamosenergia-számla", "foldgaz": "földgázszámla", "tavho": "távhőszámla", "viz": "víziközmű-számla",
              "lpg": "PB-gáz számla", "uzemanyag": "üzemanyagkártya-kivonat", "napelem": "napelemes termelés",
              "hulladek": "hulladékátadási igazolások", "hr": "bérszámfejtés / létszám", "baleset": "munkabaleseti napló",
@@ -203,20 +206,33 @@ def nezet_dokumentumok():
     ph("02", "Dokumentumok", "Dobd ide a számlákat – a többi a mi dolgunk.")
     feltoltott = st.file_uploader(
         "A cég dokumentumai egy ZIP-ben (mappaszerkezettel együtt), vagy egyenként: PDF- és képszámlák, Excel-táblák",
-        type=["zip", "pdf", "png", "jpg", "jpeg", "xlsx", "csv", "json"], accept_multiple_files=True)
+        type=[k.lstrip(".") for k in sorted(ENGEDELYEZETT)], accept_multiple_files=True)
     st.caption("Áram-, gáz-, távhő-, víz-, üzemanyagkártya- és PB-gáz-számlák · bér- és létszámösszesítő · baleseti napló · "
                "hulladékátadási igazolások · flottalista · napelemes termelés · cégadatok. A tulajdonos válaszait nem "
                "fájlból olvassuk be: azokat a Hiánypótlás lépésben kérdezzük meg.")
     if feltoltott:
         kulcs = tuple((f.name, f.size) for f in feltoltott)
         if S.get("feltoltes_kulcs") != kulcs:
+            if S.get("mappa_gyoker"):
+                shutil.rmtree(S.mappa_gyoker, ignore_errors=True)  # az előző feltöltés adatai ne maradjanak a szerveren
             mappa = Path(tempfile.mkdtemp(prefix="ceg_"))
+            S.mappa_gyoker = str(mappa)
             for f in feltoltott:
-                if f.name.lower().endswith(".zip"):
+                nev = Path(f.name.replace("\\", "/")).name  # csak a fájlnév: kliens által küldött ../ vagy abszolút út kizárva
+                kit = Path(nev).suffix.lower()
+                if not nev or nev in (".", "..") or kit not in ENGEDELYEZETT:
+                    st.warning(f"Kihagyott fájl (nem támogatott típus): {nev or f.name}")
+                    continue
+                if kit == ".zip":
                     with zipfile.ZipFile(io.BytesIO(f.getvalue())) as z:
+                        tagok = z.infolist()
+                        if (len(tagok) > ZIP_MAX_FAJL or sum(t.file_size for t in tagok) > ZIP_MAX_BAJT
+                                or any(t.compress_size and t.file_size / t.compress_size > 200 for t in tagok)):
+                            st.error("A ZIP túl nagy vagy gyanúsan tömörített (zip-bomba védelem) – nem bontottuk ki.")
+                            continue
                         z.extractall(mappa)
-                elif f.name != "tulajdonosi_valaszok.md":
-                    (mappa / f.name).write_bytes(f.getvalue())
+                elif nev != "tulajdonosi_valaszok.md":
+                    (mappa / nev).write_bytes(f.getvalue())
             elemek = [p for p in mappa.iterdir() if not p.name.startswith(("__MACOSX", "."))]
             if len(elemek) == 1 and elemek[0].is_dir():
                 mappa = elemek[0]
@@ -271,7 +287,7 @@ def nezet_hianypotlas():
                 else:
                     S.valaszok[k.kulcs] = st.text_input(k.szoveg, key=f"q_{k.kulcs}", help=k.segitseg or None,
                                                         value=str(elozo or ""))
-        if st.form_submit_button("✓ Válaszok rögzítése", type="primary", width="stretch"):
+        if st.form_submit_button("✓ Válaszok rögzítése", type="primary", use_container_width=True):
             S.eredmeny = feldolgoz(Path(S.mappa), S.alap.ceg, S.valaszok)
             S.valaszok_rogzitve = True
             S.ugras_kell = "ellenorzes"
@@ -309,7 +325,7 @@ def nezet_ellenorzes():
                               "Forrás és képlet": ert.forras_szoveg() if ert else ""})
             df = pd.DataFrame(sorok)
             szerk = st.data_editor(df, disabled=["Kód", "Mutató", "Egység", "Állapot", "Forrás és képlet"],
-                                   hide_index=True, width="stretch", key=f"szerk_{prefix}",
+                                   hide_index=True, use_container_width=True, key=f"szerk_{prefix}",
                                    column_config={"Forrás és képlet": st.column_config.TextColumn(width="large")})
             for i, sor in szerk.iterrows():
                 uj, regi = sor["Érték"], df.loc[i, "Érték"]
@@ -342,16 +358,17 @@ def nezet_kimenetek():
               ("PDF", "Beszállítói ESG-kérdőív (PDF)", (ki / "k.pdf").read_bytes(), f"{k}_kerdoiv.pdf", "application/pdf"),
               ("JSON", "Gépi kimenet – MKIK-ESG-2026", json.dumps(adat, ensure_ascii=False, indent=2).encode(), f"{k}_kimenet.json", "application/json"),
               ("CSV", "Gépi kimenet – MKIK-ESG-2026 (CSV)", (ki / "k.csv").read_bytes(), f"{k}_kimenet.csv", "text/csv")]
+    shutil.rmtree(ki, ignore_errors=True)  # a tartalom már memóriában van; a szerveren ne maradjon
     kartya("export · kész fájlok", "", f"{len(fajlok)} fájl")
     for tip, nev, tartalom, fnev, mime in fajlok:
         c1, c2, c3 = st.columns([1, 6, 2], vertical_alignment="center")
         c1.markdown(f'<span class="gi-src">{tip}</span>', unsafe_allow_html=True)
         c2.markdown(f"**{nev}**  \n`{fnev}`")
-        c3.download_button("↓ Letöltés", tartalom, fnev, mime=mime, key=f"dl_{fnev}", type="primary", width="stretch",
+        c3.download_button("↓ Letöltés", tartalom, fnev, mime=mime, key=f"dl_{fnev}", type="primary", use_container_width=True,
                            on_click=lambda: S.update(letoltve=True))
     with st.expander("Kitöltött kérdőív – előnézet"):
         st.dataframe(pd.DataFrame(kerdoiv_sorok(e), columns=["Kérdés", "Megnevezés", "Válasz", "Egység"]),
-                     hide_index=True, width="stretch")
+                     hide_index=True, use_container_width=True)
     with st.expander("Gépi kimenet (JSON) – előnézet"):
         st.markdown(f'<pre class="gi-pv">{html.escape(json.dumps(adat, ensure_ascii=False, indent=2))}</pre>',
                     unsafe_allow_html=True)
